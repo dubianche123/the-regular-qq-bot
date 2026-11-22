@@ -64,6 +64,25 @@ class BackgroundSelectionTest(unittest.TestCase):
             bot._BG_PREAMBLE, "- 当前说话人：我先说", "- 你：它夹在中间说的",
             "- 其他群友（一位群友）：我接一句"])
 
+    def test_render_shows_delivery_medium_and_recipient_of_recent_replies(self):
+        rows = [self._row(A, "给报站加点气势", 30), self._row(A, "可以", 5)]
+        own = [
+            {"time": self.now - 25, "text": "列车到站！", "medium": "voice", "user": B},
+            {"time": self.now - 10, "text": "我来个广播腔？", "user": A},
+            {"time": self.now - 8, "text": "各位旅客", "medium": "voice", "user": A,
+             "status": "unconfirmed"},
+        ]
+        hint = bot._render_background(G, A, rows, own, until=self.now, now=self.now)
+        self.assertEqual(hint.splitlines()[1:], [
+            "- 当前说话人：给报站加点气势",
+            "- 你（回另一位群友）：语音已送达：列车到站！",
+            "- 你（文字已送达，回当前说话人）：我来个广播腔？",
+            "- 你：语音送达未确认，勿重复发送：各位旅客",
+            "- 当前说话人：可以",
+        ])
+        self.assertNotIn(A, hint)
+        self.assertNotIn(B, hint)
+
     def test_render_without_rows_is_empty(self):
         self.assertEqual(bot._render_background(G, A, [], [{"time": self.now, "text": "它说过话"}],
                                                 until=self.now, now=self.now), "")

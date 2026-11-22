@@ -190,7 +190,8 @@ class AssessFlowTest(_Base):
         self.unprompted_reply = "再来一个就再来一个"
         msg = await self._drive("再来一个呗")
         self.assertEqual(len(self.unprompted_calls), 1)
-        self.assertIn("- 你：（模型应答）", self.unprompted_calls[-1][-1]["content"])
+        self.assertIn("- 你（文字已送达，回当前说话人）：（模型应答）",
+                      self.unprompted_calls[-1][-1]["content"])
         msg.reply.assert_awaited()
         # 它说不接：一个字都不发
         self.unprompted_reply = "〔不接〕"

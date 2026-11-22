@@ -492,11 +492,20 @@ def _render_background(group_id, sender, rows, own, *, until, now):
               f"- {'当前说话人' if b['sender'] == sender else '其他群友（' + _who_label(group_id, b['sender']) + '）'}：{b['text']}")
              for b in rows]
     # 同一段时间里它自己说过的话按时间插进去（见 own_lines）；它自己刚画的图往前多看一段（_own_recent_drawing）
-    lines += [(o["time"], "- 你：" + (proactive.own_text(o)
-               if o.get("medium", "text") != "text" or o.get("status", "delivered") != "delivered"
-               else o["text"])) for o in own
-              if o["time"] <= until
-              and (lines[0][0] <= o["time"] or _own_recent_drawing(o, now))]
+    for row in own:
+        stamp = row["time"]
+        if stamp > until or (stamp < lines[0][0] and not _own_recent_drawing(row, now)):
+            continue
+        delivered = row.get("status", "delivered") == "delivered"
+        is_text = row.get("medium", "text") == "text"
+        recipient = row.get("user")
+        who = "你"
+        if delivered and recipient:
+            target = "回当前说话人" if recipient == sender else "回另一位群友"
+            medium = "文字已送达，" if is_text else ""
+            who = f"你（{medium}{target}）"
+        text = row["text"] if delivered and is_text else proactive.own_text(row)
+        lines.append((stamp, f"- {who}：{text}"))
     lines.sort(key=lambda line: line[0])
     # ⚠️ 这行是对着「爱翻旧账的模型」写的（实测 Gemini 会把背景里别人的言行安到
     # 当前说话人头上，一晚上把「当猫娘」安给了三个人）。所以要点名三件事：
