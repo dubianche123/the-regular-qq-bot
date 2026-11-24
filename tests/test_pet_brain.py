@@ -1118,7 +1118,7 @@ class InteractionTest(unittest.TestCase):
         b._emit("z", 1)
         self.assertEqual(b.particles[-1].y, 0.15)
 
-    def test_hidden_sleep_loops_then_direct_call_wakes_and_exits(self):
+    def test_hidden_sleep_loops_then_a_repeat_call_wakes_and_exits(self):
         for edge, sleep in (("left", "boundary_side_doze"), ("right", "boundary_side_doze"),
                             ("bottom", "boundary_bottom_sleep"), ("top", "boundary_top_sleep")):
             with self.subTest(edge=edge):
@@ -1148,6 +1148,9 @@ class InteractionTest(unittest.TestCase):
                     t = 1
                 b.hover(t, b.x, b.y, near=True)
                 b.observe(t, ready(events=[{"kind": "mention", "ts": 100}]))
+                self.assertEqual((b.mode, b.hidden_edge), ("hidden", edge))
+                t += 0.5
+                b.observe(t, ready(events=[{"kind": "mention", "ts": 101}]))
                 self.assertEqual((b.mode, b.hidden_edge), ("edge_exit", None))
                 self.assertEqual(b._edge_exit["phase"], "wake")
                 # Wake on the same support before changing to the launch pose.

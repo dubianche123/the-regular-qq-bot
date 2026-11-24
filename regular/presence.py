@@ -84,6 +84,9 @@ def _event(row):
         # 被 @、被喊名字、被引用是三种叫法；旧版机器人不记 call，只知道「叫到了」。
         return {"at": "mention", "name": "named", "quote": "quoted"}.get(row.get("call"), "called")
     if kind == "decision" and row.get("selected") is True:
+        # 插话有没有发出去是事后才记的，不能当成一次新的回复开始。
+        if row.get("route") == "banter" and row.get("reason") == "spoke":
+            return None
         return "replying"
     if kind == "lookup":
         return "searching"         # 当场没查完，先回了一句「我去查查」，转后台在查
@@ -119,21 +122,38 @@ def _recent_rows(cfg, now):
 
 def _activity(cfg, now, since):
     events, chatter = [], 0
+    calls = {}
     for row in _recent_rows(cfg, now):
         ts = row["ts"]
-        if row.get("kind") == "incoming" and ts >= now - CHATTER_WINDOW:
+        incoming = row.get("kind") == "incoming"
+        if incoming and ts >= now - CHATTER_WINDOW:
             chatter += 1
         signal = _event(row)
-        if signal and ts > since:
-            events.append({"kind": signal, "ts": round(float(ts), 3)})
+        if not signal:
+            continue
+        stamp = round(float(ts), 3)
+        event = {"kind": signal, "ts": stamp}
+        group = row.get("group")
+        source = row.get("message_id" if incoming else "source_message_id")
+        if isinstance(group, str) and group and isinstance(source, str) and source:
+            key = (group, source)
+            if incoming:
+                if key in calls:
+                    continue
+                calls[key] = stamp
+            else:
+                # 对应的叫到记录可能已过游标。只带桌宠本来能看到的时间，不带任何 ID。
+                event["call_at"] = calls.get(key)
+        if ts > since:
+            events.append(event)
     events.sort(key=lambda e: e["ts"])
     return events[-40:], chatter
 
 
 # 桌宠状态层：把「刚才发生过什么」压成「此刻在做什么」。
 # 键是 _event() 产出的信号，值是 regular/pet_brain.py 的 STATE_CLIPS 状态名。
-_STATE_SIGNALS = {"replying": "reply", "voice": "listen", "singing": "listen", "searching": "inspect"}
-_STATE_ENDS = frozenset({"said", "chimed", "proactive", "drew", "media_end"})
+_STATE_SIGNALS = {"replying": "reply", "singing": "listen", "searching": "inspect"}
+_STATE_ENDS = frozenset({"said", "chimed", "proactive", "drew", "voice", "media_end"})
 
 
 def _recent_state(cfg, now):

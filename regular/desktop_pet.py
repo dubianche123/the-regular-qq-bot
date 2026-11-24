@@ -734,6 +734,33 @@ def _paint_clip_overlay(painter, cue, elapsed, figure):
     painter.restore()
 
 
+_SLEEP_TYPING_HEIGHT = {"left": 0.70, "right": 0.70, "bottom": 0.51, "top": 0.22}
+
+
+def _sleepy_typing_elapsed(brain, now):
+    beat = brain.sleepy_reply(now) if brain.motion else None
+    return beat[1] if beat and beat[0] == "reply" else None
+
+
+def _paint_sleepy_typing(painter, brain, elapsed):
+    """A small typing bubble, away from her face and on the open side of the ledge."""
+    figure = brain.figure
+    inward = -brain.edge_side or -brain.facing
+    cx = inward * figure * 0.34
+    cy = -figure * _SLEEP_TYPING_HEIGHT.get(brain.hidden_edge, 0.42)
+    painter.setOpacity(min(1.0, elapsed / 0.2))
+    painter.setPen(QPen(QColor("#c7b6d8"), max(0.7, figure * 0.0045)))
+    painter.setBrush(PAPER)
+    bubble = QRectF(cx - figure * 0.086, cy - figure * 0.037, figure * 0.172, figure * 0.074)
+    painter.drawRoundedRect(bubble, bubble.height() / 2, bubble.height() / 2)
+    painter.setPen(Qt.PenStyle.NoPen)
+    for index in range(3):
+        beat = max(0.0, math.sin(elapsed * 7 - index))
+        painter.setBrush(QColor(151, 114, 191, round(105 + 150 * beat)))
+        painter.drawEllipse(QPointF(cx + (index - 1) * figure * 0.043, cy - beat * figure * 0.008),
+                            figure * 0.011, figure * 0.011)
+
+
 class FxLayer(QWidget):
     """Particles float above the character in a click-through layer."""
     def __init__(self, pet):
@@ -756,6 +783,11 @@ class FxLayer(QWidget):
             painter.save()
             painter.translate(origin)
             _paint_clip_overlay(painter, *overlay, f)
+            painter.restore()
+        if (elapsed := _sleepy_typing_elapsed(brain, now)) is not None:
+            painter.save()
+            painter.translate(origin)
+            _paint_sleepy_typing(painter, brain, elapsed)
             painter.restore()
         for p in brain.particles:
             age = (now - p.born) / p.life
@@ -1814,7 +1846,8 @@ class PetWidget(QWidget):
                                    else Qt.CursorShape.OpenHandCursor)
                     if handle is not None:
                         handle.setCursor(self.cursor())
-        effects = bool(brain.particles or _clip_overlay(brain, self.now()))
+        now = self.now()
+        effects = bool(brain.particles or _clip_overlay(brain, now) or _sleepy_typing_elapsed(brain, now) is not None)
         if effects or self._fx_dirty:
             if effects and not self.fx.isVisible() and self.isVisible():
                 self.fx.show()

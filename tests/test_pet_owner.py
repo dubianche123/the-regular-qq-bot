@@ -89,11 +89,14 @@ def test_she_naps_while_you_are_away_and_wakes_up_to_greet_you():
     assert clips[:2] == ["wake", "get_up"] and b.posture() == "stand"
 
 
-def test_an_unattended_nap_ends_by_itself_and_group_activity_still_wakes_her():
+def test_an_unattended_nap_ends_by_itself_and_repeat_group_calls_wake_her():
     b = brain()
     t, _, _ = run(b, 0.0, 900, idle=OWNER_AWAY)
     assert b.step.hold == "away"
     b.observe(t, ready(events=[{"kind": "mention", "ts": 1.0}]))
+    assert b.clip in ASLEEP and b.step.hold == "away"
+    t += 0.5
+    b.observe(t, ready(events=[{"kind": "mention", "ts": 2.0}]))
     _, clips, _ = run(b, t, 5, idle=OWNER_AWAY + 900)
     assert b.clip not in ASLEEP and "get_up" in clips
     b = brain()

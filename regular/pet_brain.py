@@ -287,6 +287,19 @@ PLAY_CHOICES = frozenset({"wander", "patrol", "edge", "flight", "bottom", "drago
 MEDIA_HOLD = {"searching": 300.0, "drawing": 200.0, "singing": 90.0}
 # 群里叫到她的几种方式：平台 @、正文里喊名字、引用她的话；旧版机器人只知道「叫到了」。
 CALLS = ("mention", "named", "quoted", "called")
+SLEEPY_REPEAT_SECONDS = 45.0
+SLEEPY_REPLY_LIMIT = 22.0
+SLEEPY_STIR_SECONDS = 0.7
+SLEEPY_SETTLE_SECONDS = 1.4
+SLEEPY_REPLIES_DONE = frozenset({"said", "chimed", "voice", "drew"})
+SLEEPY_GROUP_ACTIVITY = SLEEPY_REPLIES_DONE | {
+    "replying", "searching", "drawing", "singing", "media_end", "inspecting", "listening", "proactive",
+}
+# Same-strip frames keep the hands, pillow and edge attachment in place.
+SLEEPY_PEEK_FRAMES = {
+    "boundary_side_doze": 1, "boundary_top_sleep": 0, "boundary_bottom_sleep": 0,
+    "boundary_bottom_pillow": 1, "daily_book_sleep_hold": 1, "doze": 0,
+}
 # 她就是小团团：群里刚有她的动静（被@、在回、刚说完、在画……），这几分钟里不会挑打盹。
 ENGAGED_SECONDS = 180.0
 BUSY_CLIP = {"searching": "laptop", "drawing": "drawing", "singing": "sing"}
@@ -496,6 +509,15 @@ class Bubble:
 
 
 @dataclass
+class _SleepyReply:
+    started: float
+    call_at: float | None
+    reply_at: float | None = None
+    settle_at: float | None = None
+    settled: bool = False
+
+
+@dataclass
 class Presence:
     available: bool = False
     qq_connected: bool = False
@@ -584,6 +606,8 @@ class PetBrain:
         self._air_top: float | None = None    # 非 None 只表示被用户松手；自主飞行不算摔落
         self._drop_scared = False
         self._sleep_cue_until = 0.0
+        self._sleepy_group_reply: _SleepyReply | None = None
+        self._group_wake_until = now
         self._prop_chase_at = now - 120.0
         self._chasing_prop = None
         self.motion, self.quiet, self.scale = motion, quiet, scale
@@ -844,6 +868,13 @@ class PetBrain:
             mirrored = False
         elif self.clip in ("look_left", "look_right"):
             mirrored = False
+        if self.motion and (peek := SLEEPY_PEEK_FRAMES.get(self.clip)) is not None:
+            scene = self.sleepy_reply(now)
+            if scene:
+                phase, elapsed = scene
+                if ((phase == "stir" and 0.18 <= elapsed < 1.1)
+                        or (phase == "reply" and (elapsed + 0.2) % 2.2 < 1.25)):
+                    frame = peek
         return strip, frame, mirrored
 
     def _track_frame(self, now):
@@ -918,7 +949,16 @@ class PetBrain:
         if not (asleep or self.clip in RESTING or spec.get("restful") or spec.get("role") == "rest"):
             return 0.0
         depth, period = BREATH_ASLEEP if asleep else BREATH_AWAKE
-        return depth * 0.5 * (1 - math.cos(2 * math.pi * now / period))
+        breath = depth * 0.5 * (1 - math.cos(2 * math.pi * now / period))
+        sleepy = self.sleepy_reply(now)
+        if sleepy:
+            phase, elapsed = sleepy
+            # A brief nod on waking, then smaller nods while still cuddled up.
+            if phase == "stir" and elapsed < SLEEPY_STIR_SECONDS:
+                breath += 0.017 * math.sin(math.pi * elapsed / SLEEPY_STIR_SECONDS) ** 2
+            elif phase == "reply":
+                breath += 0.012 * math.sin(math.pi * (elapsed % 1.4) / 1.4) ** 2
+        return breath
 
     def _jolt_offset(self, now):
         t = now - self.jolt_started
@@ -1782,6 +1822,7 @@ class PetBrain:
     def tick(self, now):
         dt = max(0.0, min(0.1, now - self._now))
         self._now = now
+        self._tick_sleepy_reply(now)
         if self._air_chase is not None and self.mode == "ground" and not self._air_play_allowed(now, continuing=True):
             self._queue(Step("idle", 1.5), now=now, interrupt=True)
         self._decay_warmth(now)
@@ -1839,6 +1880,8 @@ class PetBrain:
 
     def _ground(self, now, dt):
         self.y = self.floor
+        if self.sleepy_reply(now) is not None:
+            return
         if self.warp is not None:
             if self.warp["phase"] == "cast" and self.clip == "warp_cast" and self._cast(now):
                 return
@@ -1967,6 +2010,8 @@ class PetBrain:
 
     def _sleep_turns(self, now):
         """睡长觉时隔一阵翻个身：换一种躺着的睡姿，慢慢叠化过去，不冒话。短盹到不了这么久。"""
+        if self.sleepy_reply(now) is not None:
+            return
         if not (self.mode == "ground" and self.clip in ASLEEP and self._role(self.clip) == "sleep"
                 and self.posture() == "lie" and self.step is not None and self.step.clip == self.clip):
             self._turn_at = None
@@ -2131,7 +2176,7 @@ class PetBrain:
                     spec = self.repertoire.actions.get(self._hidden_clip, {})
                     if spec.get("entry_sequence") and spec.get("entry_fps"):
                         self.clip_started = now - len(spec["entry_sequence"]) / spec["entry_fps"]
-            elif now >= self._hidden_slip_check_at:
+            elif now >= self._hidden_slip_check_at and self.sleepy_reply(now) is None:
                 self._hidden_slip_check_at = now + 20
                 slip = self.repertoire.actions.get(self._hidden_clip, {}).get("slip_clip")
                 if (self.hidden_edge in ("left", "right") and self.motion and not self.quiet
@@ -3170,6 +3215,8 @@ class PetBrain:
             kind = "z"                     # 动作库里的每种睡姿都冒 z，不只最早那一张
         if self.mode == "hidden" and self.hidden_asleep:
             kind = "z"
+        if kind == "z" and self.sleepy_reply(now) is not None:
+            kind = None
         if kind and self.motion and now >= self._emit_at:
             self._emit(kind, now)
             self._emit_at = now + {"z": 2.2, "note": 0.7, "heart": 0.5}.get(kind, 0.45)
@@ -3829,6 +3876,94 @@ class PetBrain:
         self.say(message, now=now, seconds=6, kind="status")
 
     # ── agent state (read-only, from the panel) ──
+    def _asleep_for_group(self):
+        return ((self.mode == "ground" and self.clip in ASLEEP)
+                or (self.mode == "hidden" and self.hidden_asleep))
+
+    def _recent_sleepy_reply(self, now):
+        scene = self._sleepy_group_reply
+        if scene and self._asleep_for_group() and now - scene.started < SLEEPY_REPEAT_SECONDS:
+            return scene
+        return None
+
+    def sleepy_reply(self, now):
+        """A visual beat and its elapsed time, keeping the actual sleep pose in place."""
+        scene = self._recent_sleepy_reply(now)
+        if scene is None:
+            return None
+        settle_at = scene.settle_at
+        if settle_at is None and scene.reply_at is not None:
+            settle_at = scene.started + SLEEPY_REPLY_LIMIT
+        if settle_at is not None and now >= settle_at:
+            elapsed = now - settle_at
+            return ("settle", elapsed) if elapsed < SLEEPY_SETTLE_SECONDS else None
+        if scene.reply_at is not None and now >= scene.reply_at:
+            return "reply", now - scene.reply_at
+        elapsed = now - scene.started
+        return ("stir", elapsed) if 0 <= elapsed < 1.65 else None
+
+    def _tick_sleepy_reply(self, now):
+        scene = self._recent_sleepy_reply(now)
+        if scene is None:
+            self._sleepy_group_reply = None
+        elif scene.settle_at is not None and not scene.settled and now >= scene.settle_at:
+            scene.settled = True
+            if now < scene.settle_at + SLEEPY_SETTLE_SECONDS:
+                if self.mode == "ground" and self.step is not None and self.step.duration is not None:
+                    # A short nap can run out during a reply. Leave time to settle back down.
+                    self.step_started = max(self.step_started, now + 5.0 - self.step.duration)
+                self.say(self.rng.choice(("回好啦……嗯……", "回完了，再眯一下……")),
+                         now=now, seconds=2.6, kind="status")
+
+    @staticmethod
+    def _fresh_group_call(event, snapshot_at):
+        stamp = event.get("ts")
+        return (type(snapshot_at) not in (int, float) or type(stamp) not in (int, float)
+                or snapshot_at - stamp < SLEEPY_REPEAT_SECONDS)
+
+    def _sleepy_group_event(self, now, event):
+        kind = event.get("kind")
+        if kind not in CALLS and kind not in SLEEPY_GROUP_ACTIVITY:
+            return False
+        if now < self._group_wake_until:
+            return True
+        if (not self._asleep_for_group() or self.chat_pending
+                or (self.state_source == "local" and now < self.state_until)):
+            return False
+        scene = self._recent_sleepy_reply(now)
+        if kind in CALLS:
+            stamp = event.get("ts")
+            repeat = scene is not None
+            if repeat and type(stamp) in (int, float) and type(scene.call_at) in (int, float):
+                repeat = 0 <= stamp - scene.call_at < SLEEPY_REPEAT_SECONDS
+            if not repeat:
+                self._sleepy_group_reply = _SleepyReply(now, stamp)
+                self.say(self.rng.choice(("嗯……在听……", "唔……等我睁一只眼……")),
+                         now=now, seconds=2.6, kind="status")
+            else:
+                self._sleepy_group_reply = None
+                self._group_wake_until = now + 5.0
+                self._sleep_cue_until = 0.0
+                greet = Step(self._pick("greet", "phone"), 4)
+                if self.mode == "hidden":
+                    self._wake_for_attention(now)
+                    self.plan.extend((greet, Step("idle", 1)))
+                else:
+                    self._woken(now, greet)
+                self.say(self.rng.choice(("唔……又叫我啦？我起来了。", "醒了醒了……这回真的醒了。")),
+                         now=now, seconds=4.5, kind="status")
+            return True
+        if scene is None:
+            return False
+        if "call_at" in event and event["call_at"] != scene.call_at:
+            return True
+        if kind == "replying" or kind in SLEEPY_REPLIES_DONE:
+            if scene.reply_at is None:
+                scene.reply_at = max(now, scene.started + SLEEPY_STIR_SECONDS)
+            if kind in SLEEPY_REPLIES_DONE and scene.settle_at is None:
+                scene.settle_at = max(now, scene.reply_at + 1.05)
+        return True
+
     def observe(self, now, data):
         """Apply one /companion/presence snapshot. Unknown fields are ignored."""
         if not isinstance(data, dict):
@@ -3843,20 +3978,28 @@ class PetBrain:
             circadian=data.get("circadian") if isinstance(data.get("circadian"), str) else "",
             chatter=max(0, min(500, chatter)) if type(chatter) is int else 0, known=True)
         self.presence = new
+        events = data.get("events") or ()
+        snapshot_at = data.get("now")
+        sleepy_group = (self._recent_sleepy_reply(now) is not None or now < self._group_wake_until
+                        or (self._asleep_for_group() and any(
+                            isinstance(event, dict) and event.get("kind") in CALLS
+                            and not self.has_seen(event) and self._fresh_group_call(event, snapshot_at)
+                            for event in events)))
         if not old.known:
             self._mood_shown = self._mood_band()     # 刚连上时的心情是底色，不算「转变」
         if new.bot != "ready":
             self._calm_at = float("-inf")            # 没连上时的 0 条不算冷清
         elif new.chatter <= CHATTER_CALM:
             self._calm_at = now
-        elif (new.chatter >= CHATTER_LIVELY and now - self._calm_at <= CHATTER_SURGE_WITHIN
+        elif (not sleepy_group and new.chatter >= CHATTER_LIVELY and now - self._calm_at <= CHATTER_SURGE_WITHIN
               and now - self._lively_at >= CHATTER_SURGE_GAP):
             self._lively_at = now
             self._crowd_stirs(now)
         # 面板每次心跳都会带上「此刻」的状态；不带就是状态结束了，让它自然回落。
         state = data.get("state")
         if isinstance(state, str) and state in STATE_CLIPS:
-            self.set_state(state, now)
+            if not sleepy_group:
+                self.set_state(state, now)
         elif "state" in data and state is None and self.state_source == "panel":
             self.clear_state(now, source="panel")
         local_active = self.state_source == "local" and now < self.state_until
@@ -3871,7 +4014,7 @@ class PetBrain:
                 self._queue(Step("wake"), Step("get_up"), now=now, interrupt=True)
         if "weather" in data:
             self._observe_weather(now, data.get("weather"))
-        for event in data.get("events") or ():
+        for event in events:
             if not isinstance(event, dict) or self.has_seen(event):
                 continue
             if event.get("kind") == "care":
@@ -3881,6 +4024,9 @@ class PetBrain:
                 self._seen_events.append(self._event_key(event))
                 continue
             self._seen_events.append(self._event_key(event))
+            if (event.get("kind") in CALLS and self._asleep_for_group()
+                    and not self._fresh_group_call(event, snapshot_at)):
+                continue
             self._agent_event(now, event)
 
     def _observe_weather(self, now, reading):
@@ -4000,6 +4146,8 @@ class PetBrain:
         busy = self.media is not None and kind not in MEDIA_HOLD
         if kind != "cue":
             self.last_agent_event = now
+        if self._sleepy_group_event(now, event):
+            return
         if kind in CALLS and self.mode == "hidden":
             self._emit("!", now)
             if self.hidden_asleep:

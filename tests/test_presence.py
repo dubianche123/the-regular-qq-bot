@@ -86,12 +86,55 @@ class PresenceTest(unittest.TestCase):
 
     def test_an_at_a_name_and_a_quote_are_told_apart(self):
         n = self.now
-        self.rows({"kind": "incoming", "ts": n - 40, "at": True, "call": "at"},
-                  {"kind": "incoming", "ts": n - 30, "at": True, "call": "name"},
-                  {"kind": "incoming", "ts": n - 20, "at": True, "call": "quote"},
-                  {"kind": "incoming", "ts": n - 10, "at": True})              # an older bot: just "called"
+        self.rows({"kind": "incoming", "ts": n - 40, "at": True, "call": "at", "message_id": "at"},
+                  {"kind": "incoming", "ts": n - 30, "at": True, "call": "name", "message_id": "name"},
+                  {"kind": "incoming", "ts": n - 20, "at": True, "call": "quote", "message_id": "quote"},
+                  {"kind": "incoming", "ts": n - 10, "at": True, "message_id": None})  # an older bot
         kinds = [e["kind"] for e in presence.snapshot(self.cfg, since=0, now=n)["events"]]
         self.assertEqual(kinds, ["mention", "named", "quoted", "called"])
+
+    def test_reply_events_are_linked_to_the_public_time_of_their_call_across_polls(self):
+        n = self.now
+        first, second = SECRET + "-first", SECRET + "-second"
+        self.rows({"kind": "incoming", "ts": n - 20, "at": True, "call": "at", "message_id": first},
+                  {"kind": "incoming", "ts": n - 19, "at": True, "call": "at", "message_id": first},
+                  {"kind": "incoming", "ts": n - 18, "at": True, "call": "at", "message_id": second},
+                  {"kind": "decision", "ts": n - 12, "selected": True, "source_message_id": first},
+                  {"kind": "lookup", "ts": n - 10, "status": "background", "source_message_id": second},
+                  {"kind": "media", "ts": n - 8, "status": "started", "medium": "image", "source_message_id": second},
+                  {"kind": "delivery", "ts": n - 7, "status": "delivered", "route": "reply", "source_message_id": first},
+                  {"kind": "delivery", "ts": n - 6, "status": "delivered", "route": "image", "source_message_id": second},
+                  {"kind": "delivery", "ts": n - 4, "status": "delivered", "route": "banter",
+                   "group": SECRET + "-other-group", "source_message_id": first})
+
+        events = presence.snapshot(self.cfg, since=0, now=n)["events"]
+        calls = [{"kind": "mention", "ts": round(n - offset, 3)} for offset in (20, 18)]
+        self.assertEqual(events[:2], calls)
+        self.assertEqual([(event["kind"], event["call_at"]) for event in events[2:]], [
+            ("replying", calls[0]["ts"]), ("searching", calls[1]["ts"]),
+            ("drawing", calls[1]["ts"]), ("said", calls[0]["ts"]),
+            ("drew", calls[1]["ts"]), ("chimed", None),
+        ])
+        self.assertEqual(presence.snapshot(self.cfg, since=n - 15, now=n)["events"], events[2:])
+        self.assertNotIn(SECRET, json.dumps(events, ensure_ascii=False))
+
+    def test_delivered_banter_does_not_restart_reply_state(self):
+        n = self.now
+        self.rows({"kind": "delivery", "ts": n - 2, "status": "delivered", "route": "banter"},
+                  {"kind": "decision", "ts": n - 1, "selected": True, "route": "banter", "reason": "spoke"})
+        snap = presence.snapshot(self.cfg, since=0, now=n)
+        self.assertEqual([event["kind"] for event in snap["events"]], ["chimed"])
+        self.assertIsNone(snap["state"])
+
+    def test_voice_delivery_ends_the_reply_state(self):
+        n = self.now
+        self.rows({"kind": "decision", "ts": n - 3, "selected": True, "route": "direct"},
+                  {"kind": "media", "ts": n - 2, "status": "started", "medium": "voice"})
+        self.assertEqual(presence.snapshot(self.cfg, now=n)["state"], "listen")
+        self.rows({"kind": "delivery", "ts": n - 1, "status": "delivered", "route": "reply", "medium": "voice"})
+        snap = presence.snapshot(self.cfg, now=n)
+        self.assertEqual(snap["events"][-1]["kind"], "voice")
+        self.assertIsNone(snap["state"])
 
     def test_searching_and_chiming_in_are_told_apart_from_a_plain_reply(self):
         n = self.now

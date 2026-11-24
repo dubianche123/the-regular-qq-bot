@@ -15,7 +15,7 @@ from unittest.mock import Mock, PropertyMock, patch
 
 HAS_QT = importlib.util.find_spec("PySide6") is not None
 if HAS_QT:
-    from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, Qt
+    from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt
     from PySide6.QtGui import QImage, QMouseEvent, QRegion
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
@@ -1009,6 +1009,42 @@ class DesktopPetTest(unittest.TestCase):
         finally:
             pet.close()
             pet.pool.waitForDone(1000)
+
+    def test_sleepy_reply_effect_stays_inside_each_ledge_and_respects_reduced_motion(self):
+        pet, brain = self.pet, self.pet.brain
+        area = QRect(0, 33, 1440, 827)
+        brain.set_ground(area.left(), area.right() + 1, area.bottom() + 1, area.top())
+        pet.show()
+        poses = {None: "life_sleep_hug_tail", "left": "boundary_side_doze",
+                 "right": "boundary_side_doze", "bottom": "boundary_bottom_pillow",
+                 "top": "boundary_top_sleep"}
+        with patch.object(brain, "sleepy_reply", return_value=("reply", 0.34)) as beat:
+            for edge, clip in poses.items():
+                with self.subTest(edge=edge):
+                    brain.place(720)
+                    brain.hidden_edge, brain.hidden_asleep = edge, bool(edge)
+                    brain.facing = -1 if edge == "right" else 1
+                    brain.top_peek, brain.bottom_peek = edge == "top", edge == "bottom"
+                    brain._set_clip(clip, self.t[0], restart=True)
+                    if edge:
+                        brain.mode, brain._hidden_clip, brain._hidden_side_y = "hidden", clip, 450
+                        brain.x, brain.y = brain._hidden_target()
+                    beat.return_value = ("reply", 0.34)
+                    pet._sync_windows(force=True)
+                    frame = pet.fx.grab()
+                    ink = QRegion(frame.mask()).boundingRect()
+                    self.assertFalse(ink.isEmpty())
+                    scale = frame.devicePixelRatio()
+                    visible = QRectF(ink.x() / scale, ink.y() / scale, ink.width() / scale, ink.height() / scale)
+                    self.assertTrue(area.contains(visible.translated(QPointF(pet.fx.pos())).toAlignedRect()))
+                    for phase in ("stir", "settle"):
+                        beat.return_value = (phase, 0.34)
+                        pet._sync_windows(force=True)
+                        self.assertTrue(QRegion(pet.fx.grab().mask()).isEmpty())
+            beat.return_value = ("reply", 0.34)
+            brain.motion = False
+            pet._sync_windows(force=True)
+            self.assertTrue(QRegion(pet.fx.grab().mask()).isEmpty())
 
     def test_she_drops_in_lands_and_keeps_animating(self):
         self.pet.show()

@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from regular.pet_brain import CLIPS, EDGE_LINGER, RESTING, WAKE_FPS, PetBrain
+from regular.pet_brain import CLIPS, EDGE_LINGER, RESTING, SLEEPY_REPEAT_SECONDS, WAKE_FPS, PetBrain, Step
 
 
 AWAKE = {
@@ -50,24 +50,79 @@ def finish_waking(brain, since=2, seconds=12):
 
 @pytest.mark.parametrize("edge", AWAKE)
 @pytest.mark.parametrize("kind", ("mention", "named", "quoted", "called"))
-def test_direct_group_call_wakes_hidden_sleep_once_and_then_greets(edge, kind):
+def test_only_a_distinct_second_group_call_wakes_hidden_sleep(edge, kind):
     brain = sleeping_hidden(edge)
     anchor = (brain.x, brain.y)
     event = {"kind": kind, "ts": 100, "id": "synthetic-call"}
-    brain.observe(2, {"bot": "ready", "events": [event]})
+    brain.observe(2, {"bot": "ready", "state": "reply", "events": [
+        event, {"kind": "replying", "ts": 101, "call_at": 100},
+    ]})
+    assert brain.mode == "hidden" and brain.hidden_asleep
+    assert brain.sleepy_reply(2)[0] == "stir"
+    assert brain.sleepy_reply(3)[0] == "reply"
+    assert brain.pose(3)[1] not in CLIPS[SLEEP[edge]][1]
+    assert brain.clip == SLEEP[edge] and brain.state_name is None
+    brain.observe(3.5, {"bot": "ready", "events": [
+        event, {"kind": "said", "ts": 105, "call_at": None},
+    ]})
+    assert brain.sleepy_reply(4)[0] == "reply"
+    brain.observe(4, {"bot": "ready", "state": None, "events": [
+        {"kind": "said", "ts": 106, "call_at": 100},
+    ]})
+    brain.tick(4)
+    assert brain.sleepy_reply(4)[0] == "settle"
+    assert "回" in brain.bubble.text
+    brain.tick(6)
+    assert brain.sleepy_reply(6) is None and brain.hidden_asleep
+    assert brain.clip == SLEEP[edge] and (brain.x, brain.y) == pytest.approx(anchor)
+    brain.observe(8, {"bot": "ready", "events": [{"kind": kind, "ts": 110}]})
     assert brain.mode == "edge_exit"
     assert brain._edge_exit["phase"] == "wake"
     assert not brain.hidden_asleep
     assert (brain.x, brain.y) == pytest.approx(anchor)
     phase_started = brain._edge_exit["since"]
-    brain.observe(2.1, {"bot": "ready", "events": [event]})
-    brain.observe(2.2, {"bot": "ready", "events": [{**event, "id": "new-call"}]})
+    brain.observe(8.1, {"bot": "ready", "events": [{"kind": "replying", "ts": 111, "call_at": 110}]})
     assert brain._edge_exit["since"] == phase_started
-    shown = finish_waking(brain)
+    shown = finish_waking(brain, since=8)
     assert any(mode == "ground" and brain._role(clip) == "greet" for mode, clip in shown)
     assert brain.mode == "ground"
     assert brain.hidden_edge is None
     assert not brain.hidden_asleep
+
+
+def test_lying_sleeper_answers_in_place_and_only_then_can_wake_for_a_repeat_call():
+    brain = PetBrain(rng=random.Random(7), now=0)
+    brain._sleep_cue_until = 120
+    sleep = Step("life_sleep_hug_tail", hold="sleep")
+    brain.step = sleep
+    brain._set_clip(sleep.clip, 0, restart=True)
+    brain.observe(1, {"bot": "ready", "events": [
+        {"kind": "mention", "ts": 101}, {"kind": "said", "ts": 103, "call_at": 101},
+    ]})
+    for at, phase in ((1.2, "stir"), (2.0, "reply"), (3.0, "settle"), (4.5, None)):
+        brain.tick(at)
+        beat = brain.sleepy_reply(at)
+        assert (beat[0] if beat else None) == phase
+        assert brain.step is sleep and brain.clip == sleep.clip and brain.posture() == "lie"
+    brain.observe(5, {"bot": "ready", "state": "reply", "events": [
+        {"kind": "quoted", "ts": 105}, {"kind": "replying", "ts": 106, "call_at": 105},
+    ]})
+    assert brain.clip == "wake"
+    assert any(step.clip == "get_up" for step in brain.plan)
+    assert brain.sleepy_reply(5) is None and brain._sleep_cue_until == 0
+
+
+def test_old_calls_and_unanswered_calls_dont_claim_a_reply_or_force_a_later_wake():
+    brain = sleeping_hidden("bottom")
+    brain.observe(2, {"bot": "ready", "now": 200, "events": [{"kind": "mention", "ts": 100}]})
+    assert brain.sleepy_reply(2) is None
+    brain.observe(3, {"bot": "ready", "now": 201, "events": [{"kind": "named", "ts": 201}]})
+    assert brain.sleepy_reply(3)[0] == "stir"
+    brain.tick(8)
+    assert brain.sleepy_reply(8) is None and brain.bubble is None
+    later = 3 + SLEEPY_REPEAT_SECONDS + 1
+    brain.observe(later, {"bot": "ready", "events": [{"kind": "mention", "ts": 250}]})
+    assert brain.mode == "hidden" and brain.sleepy_reply(later)[0] == "stir"
 
 
 @pytest.mark.parametrize("edge", AWAKE)
