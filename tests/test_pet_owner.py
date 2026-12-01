@@ -291,7 +291,8 @@ def test_a_bad_turn_sends_her_to_her_tail_and_the_adopted_art_plays_when_it_ship
         if mood > 0:
             assert clip in clips
         else:
-            assert {clip, "mood_pout", "mood_look_away", "mood_tail_hug"} & set(clips)
+            assert {clip, "mood_pout", "mood_look_away", "mood_tail_hug",
+                    "mood_wing_bridle", "mood_tail_flick"} & set(clips)
 
 
 def test_a_mood_turn_waits_until_your_interaction_and_real_work_are_over():

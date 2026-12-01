@@ -8,11 +8,12 @@ REACTIONS = {
     ),
     "body": (
         ("mood_hand_hide", "mood_huff", "mood_tail_guard", "mood_pout_hold",
-         "mood_look_away", "mood_tail_hold"),
+         "mood_look_away", "mood_tail_hold", "mood_wing_bridle", "mood_tail_flick"),
         ("先不闹我嘛。", "又戳……我还在闹别扭呢。", "哼，让我缓一会儿。"),
     ),
     "feet": (
-        ("mood_huff", "mood_tail_guard", "mood_look_away", "mood_tail_hold"),
+        ("mood_huff", "mood_tail_guard", "mood_look_away", "mood_tail_hold",
+         "mood_wing_bridle", "mood_tail_flick"),
         ("嗯……脚边也别闹啦。", "哼，我看见你啦。"),
     ),
     "hover": (

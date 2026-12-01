@@ -1,6 +1,6 @@
 import random
 
-from regular.pet_repertoire import ACTIONS, curated_actions
+from regular.pet_repertoire import ACTIONS, PLAYBACK_ALIASES, curated_actions
 from regular.pet_routines import EPISODES, STORIES, activity_sequence, choose_routine
 
 
@@ -54,20 +54,18 @@ def test_food_routines_wait_until_the_pet_is_hungry():
 
 
 def test_low_mood_selects_emotion_stays_instead_of_cheerful_pastimes():
-    emotions = {name: {"posture": "sit" if name == "mood_tail_hug" else "stand"}
-                for name in ("mood_pout", "mood_look_away", "mood_tail_hug")}
-    actions = {**ACTIONS, **emotions}
+    emotions = {"mood_pout", "mood_look_away", "mood_tail_hug", "mood_wing_bridle", "mood_tail_flick"}
     for mode in ("rest", "story"):
         seen = set()
         for seed in range(40):
-            family, beats = choose_routine(random.Random(seed), actions, mode=mode, mood=-0.6)
+            family, beats = choose_routine(random.Random(seed), ACTIONS, mode=mode, mood=-0.6)
             assert family == "mood:low"
             assert len(beats) == 1
             name, seconds = beats[0]
             assert name in (*emotions, "daily_low_tail_comfort")
             assert 20 <= seconds <= 40
             seen.add(name)
-        assert set(emotions) <= seen
+        assert emotions <= seen
     cheerful_only = {name: ACTIONS[name] for name in ("dragon_music_ukulele", "dragon_toy_handheld")}
     assert choose_routine(random.Random(1), cheerful_only, mood=-0.6) is None
 
@@ -77,6 +75,20 @@ def test_low_mood_uses_adopted_end_pose_loops_after_the_once_only_emotion():
     _, beats = choose_routine(random.Random(1), actions, mood=-0.6)
     assert beats[0] == ("mood_tail_hug", None)
     assert beats[1][0] == "mood_tail_hold" and 20 <= beats[1][1] <= 40
+
+
+def test_new_anger_gestures_play_once_before_a_hold_in_the_same_posture():
+    for name, posture in (("mood_wing_bridle", "stand"), ("mood_tail_flick", "sit")):
+        hold = name + "_hold"
+        actions = {name: ACTIONS[name], hold: PLAYBACK_ALIASES[hold]}
+        assert choose_routine(random.Random(1), actions, mood=0) is None
+        _, beats = choose_routine(random.Random(1), actions, mood=-0.6)
+        assert beats[0] == (name, None)
+        assert beats[1][0] == hold and 20 <= beats[1][1] <= 40
+        assert actions[name]["starts_from"] == actions[hold]["starts_from"] == posture
+        assert actions[name]["posture"] == actions[hold]["posture"] == posture
+        assert not actions[name]["loop"] and actions[hold]["loop"]
+        assert actions[hold]["sequence"] == [3]
 
 
 def test_standalone_one_shot_remains_reachable():

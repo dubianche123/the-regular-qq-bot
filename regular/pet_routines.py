@@ -21,7 +21,8 @@ QUIET_ROLES = frozenset({"study", "craft", "garden", "eat", "snack", "tea", "res
 QUIET_STORIES = frozenset({"tea", "comic", "sketch", "stretch"})
 DAILY_MAGIC = ("magic_daily_cola", "magic_daily_roast", "magic_daily_scarf",
                "magic_daily_brush", "magic_daily_mend")
-MOOD_HOLDS = {"mood_pout": "mood_pout_hold", "mood_tail_hug": "mood_tail_hold"}
+MOOD_HOLDS = {"mood_pout": "mood_pout_hold", "mood_tail_hug": "mood_tail_hold",
+              "mood_wing_bridle": "mood_wing_bridle_hold", "mood_tail_flick": "mood_tail_flick_hold"}
 
 # Each branch includes its result and cleanup. Tuple durations are long stays.
 EPISODES = {
@@ -257,7 +258,8 @@ def choose_routine(rng, actions, recent_families=(), *, mode="rest", quiet=False
         # Low mood is the backdrop for this whole stay, not one optional scene
         # in the same bag as cheerful instruments, games and magic.
         names = [name for name in ("mood_pout", "mood_look_away", "mood_tail_hug",
-                                   "daily_low_tail_comfort") if name in actions]
+                                   "daily_low_tail_comfort", "mood_wing_bridle", "mood_tail_flick")
+                 if name in actions]
         if not names:
             return None
         fresh = [name for name in names if name not in recent_clips]

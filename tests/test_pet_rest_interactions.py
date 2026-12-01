@@ -52,8 +52,9 @@ def test_chat_and_reply_stay_on_the_same_furniture():
 
 
 def test_low_mood_body_and_seated_tail_touches_are_not_happy_greetings():
-    for clip, expected in (("mood_pout_hold", {"mood_huff", "mood_hand_hide", "mood_pout_hold", "mood_look_away"}),
-                           ("mood_tail_hold", {"mood_tail_guard", "mood_tail_hold"})):
+    for clip, expected in (("mood_pout_hold", {"mood_huff", "mood_hand_hide", "mood_pout_hold",
+                                              "mood_look_away", "mood_wing_bridle"}),
+                           ("mood_tail_hold", {"mood_tail_guard", "mood_tail_hold", "mood_tail_flick"})):
         brain = resting(clip)
         brain.distress = .4
         brain.poke(1, *point(brain, .6))

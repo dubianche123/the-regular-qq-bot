@@ -1157,6 +1157,14 @@
   "mood_tail_guard": {
    "file": "mood_tail_guard.webp",
    "frames": 4
+  },
+  "mood_wing_bridle": {
+   "file": "mood_wing_bridle.webp",
+   "frames": 4
+  },
+  "mood_tail_flick": {
+   "file": "mood_tail_flick.webp",
+   "frames": 4
   }
  },
  "geometry": {
@@ -3467,6 +3475,22 @@
     -300,
     95,
     -1
+   ]
+  },
+  "mood_wing_bridle": {
+   "bounds": [
+    -106,
+    -334,
+    93,
+    0
+   ]
+  },
+  "mood_tail_flick": {
+   "bounds": [
+    -133,
+    -296,
+    89,
+    1
    ]
   }
  },

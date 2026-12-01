@@ -72,6 +72,18 @@ _INTERACTIONS = (
      "3: hug the tail and glance sideways at the viewer, mildly suspicious and pouty. "
      "4: rest forearms around it, gaze slightly softer but still wronged. No smile, toy, "
      "extra tail, other person's hand or cursor."),
+    ("wing_bridle", "绷一下肩膀把翅膀收紧", "stand",
+     "Stand on the same planted shoes with both hands relaxed near the cardigan in all "
+     "four frames. 1: brows knit and lips purse. 2: tense the shoulders and sharply fold "
+     "BOTH bat wings toward her back in one small annoyed reaction. 3: lower her shoulders "
+     "with wings folded and chin slightly raised. 4: keep the exact same body pose and give "
+     "a tiny sideways glance. No stepping, stamping, props, vapor or smile."),
+    ("tail_flick", "坐着不高兴地甩一下尾巴尖", "sit",
+     "Stay seated with both sneakers and pelvis planted, forearms resting on her ONE tail "
+     "across her lap. 1: narrow her eyes in annoyance. 2: give the visible tip of the tail "
+     "a short sideways flick while the rest of her body stays put. 3: the tip curls back "
+     "beside a shoe, cheeks still puffed. 4: keep that exact posture, including the tail, "
+     "and glance to one side. No standing, extra tail, props, motion marks or smile."),
 )
 ACTIONS.update({
     "mood_" + name: {
@@ -95,6 +107,16 @@ PLAYBACK_ALIASES = {
     "mood_tail_hold": {
         "strip": "mood_tail_hug", "title": "抱着尾巴缓一缓", "starts_from": "sit", "posture": "sit",
         "role": "mood", "family": "upset", "fps": 0.5, "loop": True, "sequence": [2, 3],
+        "scale": 1.0, "duration": 30.0, "restful": True, "automatic": False,
+    },
+    "mood_wing_bridle_hold": {
+        "strip": "mood_wing_bridle", "title": "收着翅膀缓一缓", "starts_from": "stand", "posture": "stand",
+        "role": "mood", "family": "upset", "fps": 0.5, "loop": True, "sequence": [3],
+        "scale": 1.0, "duration": 30.0, "restful": True, "automatic": False,
+    },
+    "mood_tail_flick_hold": {
+        "strip": "mood_tail_flick", "title": "坐着卷住尾巴尖", "starts_from": "sit", "posture": "sit",
+        "role": "mood", "family": "upset", "fps": 0.5, "loop": True, "sequence": [3],
         "scale": 1.0, "duration": 30.0, "restful": True, "automatic": False,
     },
 }
