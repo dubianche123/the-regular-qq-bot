@@ -155,6 +155,15 @@ def _judge_endpoint(config):
     return preset["base_url"], keys[0], config.EVAL_JUDGE_MODEL
 
 
+def _judge_request_params(config, model):
+    import providers
+    if providers.model_profile(model) is None:
+        return {"max_tokens": 400, "temperature": 0.0}
+    preset = config.PROVIDER_PRESETS[config.EVAL_JUDGE_PROVIDER]
+    params = providers._request_params(model, "judge", 400, 0.0, preset)
+    return {key: value for key, value in params.items() if value is not None}
+
+
 async def _default_judge_call(messages):
     """直接调配置的盲评模型（默认网关上的 cn:kimi-k3.1-pro）。"""
     import config
@@ -168,7 +177,7 @@ async def _default_judge_call(messages):
         client = AsyncOpenAI(api_key=key, base_url=base_url,
                              http_client=http, max_retries=0)
         res = await client.chat.completions.create(
-            model=model, messages=messages, max_tokens=400, temperature=0.0)
+            model=model, messages=messages, **_judge_request_params(config, model))
         if res and res.choices:
             return (res.choices[0].message.content or "").strip()
     return None

@@ -39,6 +39,19 @@ class RequestParamsTest(unittest.TestCase):
         self.assertEqual(got, {"max_completion_tokens": config.REASONING_MAX_TOKENS,
                                "extra_body": None})
 
+    def test_eval_judge_uses_the_registered_model_request_shape(self):
+        from regular import eval as eval_mod
+        with patch.object(config, "EVAL_JUDGE_PROVIDER", "openai"):
+            got = eval_mod._judge_request_params(config, "gpt-6.1-terra")
+        self.assertEqual(got["max_completion_tokens"], config.REASONING_MAX_TOKENS)
+        self.assertNotIn("max_tokens", got)
+        self.assertNotIn("temperature", got)
+
+    def test_eval_judge_keeps_unregistered_models_on_the_original_request(self):
+        from regular import eval as eval_mod
+        self.assertEqual(eval_mod._judge_request_params(config, "cn:new-judge"),
+                         {"max_tokens": 400, "temperature": 0.0})
+
     def test_profile_replaces_the_preset_switch_instead_of_adding_to_it(self):
         """hy4-preview 收到智谱那句 thinking=disabled 照样推理 —— 只能换成它认的写法。"""
         got = self.params("hy4-preview")
