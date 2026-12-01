@@ -26,6 +26,7 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QLineEdit, QPus
 from regular.desktop import CompanionError, PanelClient
 from regular.desktop_voice import NativeVoiceSession, request_microphone_permission
 from regular.pet_brain import CLIPS, PORTAL_TILT, PetBrain
+from regular.pet_care import CARE_MEMORY, HUNGER_SNACK, HUNGER_URGENT
 from storage import atomic_write_json
 
 INK = QColor("#173b32")
@@ -1585,6 +1586,7 @@ class PetWidget(QWidget):
         self._presence_since = None
         self._closing = False
         self._jobs = {}
+        self._care_action = None
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(2)
         self._menu = None
@@ -2359,6 +2361,7 @@ class PetWidget(QWidget):
             self.brain.say("还没连上本机，等连好后再来吧。", now=self.now(), seconds=3)
             return
         csrf = self.csrf
+        self._care_action = action
         self._submit("care", lambda: self.client.care(action, csrf))
 
     def propose(self, action):
@@ -2425,6 +2428,17 @@ class PetWidget(QWidget):
         value = self.brain.effective_mood
         mood = "心情不错" if value >= 0.3 else "有点烦" if value <= -0.3 else "心情平稳"
         parts = ["在线" if p.bot == "ready" else "还没启动", mood]
+        if self.brain.hunger >= HUNGER_URGENT:
+            parts.append("很饿")
+        elif self.brain.hunger >= HUNGER_SNACK:
+            parts.append("有点饿")
+        if self.brain.energy < 0.25:
+            parts.append("精力不足")
+        now = self.now()
+        recent = [kind for kind, stamp in self.brain.care_memory.items() if now - stamp < CARE_MEMORY]
+        if recent:
+            latest = max(recent, key=self.brain.care_memory.get)
+            parts.append("刚被你喂过" if latest == "feed" else "刚被你摸过头")
         if p.circadian:
             parts.append(p.circadian)
         if p.chatter:
@@ -2522,11 +2536,12 @@ class PetWidget(QWidget):
                 self.brain.chat_failed(now, result["message"])
                 self._record(result["message"])
         elif key == "care":
+            action, self._care_action = self._care_action, None
             if result["ok"]:
                 value = result["value"]
                 self.brain.sync_care(value.get("care"), now)
                 self.brain.receive_care(now, value.get("care_event"))
-            else:
+            elif action != "snack":
                 self.brain.say("这次还没确认，连好后再看看。", now=now, seconds=3)
         elif key == "command":
             text = str(result.get("value") or "") if result["ok"] else result["message"]

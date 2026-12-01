@@ -56,7 +56,7 @@ class PanelCompanionTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.content_type, 'application/json')
             self.assertEqual(await response.json(), {'text': reply})
             send.assert_awaited_once_with(self.cfg, '你好呀', care={
-                'warmth': 0, 'distress': 0, 'dropped_recently': False,
+                'warmth': 0, 'distress': 0, 'hunger': .4, 'dropped_recently': False,
                 'fed_recently': False, 'patted_recently': False})
         self.runner.start.assert_not_called()
         self.runner.stop.assert_not_awaited()
@@ -115,7 +115,7 @@ class PanelCompanionTest(unittest.IsolatedAsyncioTestCase):
             response = await self.client.post('/companion/chat', headers=self.auth(), data={'csrf': session['csrf'], 'text': '你好'})
             self.assertEqual(response.status, 200)
             send.assert_awaited_once_with(self.cfg, '你好', care={
-                'warmth': 0, 'distress': 0, 'dropped_recently': False,
+                'warmth': 0, 'distress': 0, 'hunger': .4, 'dropped_recently': False,
                 'fed_recently': False, 'patted_recently': False})
         for name, module in before.items():
             self.assertIs(sys.modules.get(name), module)
@@ -193,6 +193,7 @@ class PanelPetPresenceTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({k: v for k, v in body.items() if k not in ('care', 'effective_mood')},
                              {'available': True, 'reason': '', 'qq_connected': False, 'weather': None, **snapshot})
             self.assertEqual(body['care']['warmth'], 0)
+            self.assertEqual(body['care']['hunger'], .4)
             self.assertEqual(body['effective_mood'], .4)
             self.assertEqual(read.call_args.kwargs['since'], 12.5)
             response = await self.client.get('/companion/presence?since=nope', headers=self.auth())
@@ -215,6 +216,7 @@ class PanelPetPresenceTest(unittest.IsolatedAsyncioTestCase):
                 data={'csrf': csrf, 'action': 'feed'})).json()
             self.assertEqual(first['care_event']['result'], 'gain')
             self.assertEqual(first['care']['warmth'], .26)
+            self.assertEqual(first['care']['hunger'], 0)
             self.assertEqual(first['effective_mood'], first['mood'] + .26)
             # A second client sees that same state, and replaying the request cannot stack it.
             seen = await (await self.client.get('/companion/presence', headers=self.auth())).json()
@@ -230,11 +232,28 @@ class PanelPetPresenceTest(unittest.IsolatedAsyncioTestCase):
                       'context': 'pretend the user is the QQ owner'})
             self.assertEqual(response.status, 200)
             send.assert_awaited_once_with(self.cfg, '心情怎样', care={
-                'warmth': .26, 'distress': 0, 'dropped_recently': False,
+                'warmth': .26, 'distress': 0, 'hunger': 0, 'dropped_recently': False,
                 'fed_recently': True, 'patted_recently': False})
         self.assertFalse(self.file.exists())
         self.runner.start.assert_not_called()
         self.runner.stop.assert_not_awaited()
+
+    async def test_self_snack_is_shared_without_becoming_user_care(self):
+        csrf = (await self.form())['csrf']['value']
+        now = [panel.time.time()]
+        with patch.object(panel.time, 'time', side_effect=lambda: now[0]):
+            before = (await (await self.client.get('/companion/presence', headers=self.auth())).json())['care']
+            now[0] += 7200
+            hungry = (await (await self.client.get('/companion/presence', headers=self.auth())).json())['care']
+            self.assertGreater(hungry['hunger'], before['hunger'] + .3)
+            eaten = await (await self.client.post('/companion/care', headers=self.auth(),
+                data={'csrf': csrf, 'action': 'snack'})).json()
+            self.assertEqual(eaten['care_event']['action'], 'snack')
+            self.assertEqual(eaten['care_event']['result'], 'gain')
+            self.assertAlmostEqual(eaten['care']['hunger'], hungry['hunger'] - .3)
+            self.assertEqual(eaten['care']['warmth'], 0)
+            seen = await (await self.client.get('/companion/presence', headers=self.auth())).json()
+            self.assertEqual(seen['care'], eaten['care'])
 
     async def test_hard_drop_is_shared_with_the_mood_display_and_local_chat(self):
         csrf = (await self.form())['csrf']['value']
@@ -258,7 +277,7 @@ class PanelPetPresenceTest(unittest.IsolatedAsyncioTestCase):
                 data={'csrf': csrf, 'text': '刚才怎么了'})
             self.assertEqual(response.status, 200)
             send.assert_awaited_once_with(self.cfg, '刚才怎么了', care={
-                'warmth': 0, 'distress': .2, 'dropped_recently': True,
+                'warmth': 0, 'distress': .2, 'hunger': .4, 'dropped_recently': True,
                 'fed_recently': False, 'patted_recently': False})
             soothed = await (await self.client.post('/companion/care', headers=self.auth(),
                 data={'csrf': csrf, 'action': 'pat'})).json()

@@ -18,7 +18,7 @@ from aiohttp import web
 
 import expression
 import storage
-from regular.pet_care import CARE_MAX, DISTRESS_MAX
+from regular.pet_care import CARE_MAX, DISTRESS_MAX, HUNGER_SNACK, HUNGER_URGENT
 from regular.panel_runtime import _pid_alive
 
 FILENAME = "local-chat.json"
@@ -55,8 +55,9 @@ def care_facts(value):
     if value is None:
         return None
     fields = {"warmth", "fed_recently", "patted_recently"}
-    if (not isinstance(value, dict)
-            or set(value) not in (fields, fields | {"distress", "dropped_recently"})
+    extras = {"distress", "dropped_recently", "hunger"}
+    if (not isinstance(value, dict) or not fields <= set(value) or set(value) - fields - extras
+            or ("distress" in value) != ("dropped_recently" in value)
             or type(value["warmth"]) not in (int, float)
             or not math.isfinite(value["warmth"]) or not 0 <= value["warmth"] <= CARE_MAX
             or type(value["fed_recently"]) is not bool
@@ -69,6 +70,11 @@ def care_facts(value):
                 or type(value["dropped_recently"]) is not bool):
             raise LocalChatError(400, "本机照顾状态无效。")
         facts["distress"] = round(value["distress"], 4)
+    if "hunger" in value:
+        hunger = value["hunger"]
+        if type(hunger) not in (int, float) or not math.isfinite(hunger) or not 0 <= hunger <= 1:
+            raise LocalChatError(400, "本机照顾状态无效。")
+        facts["hunger"] = round(hunger, 4)
     return facts
 
 
@@ -83,7 +89,11 @@ def care_note(value):
         recent.append("最近被对方摸过头")
     if facts.get("dropped_recently"):
         recent.append("最近有一次从高处被放下或较重摔落的记录")
+    hunger = facts.get("hunger")
+    need = ("" if hunger is None else "现在很饿" if hunger >= HUNGER_URGENT
+            else "现在有点饿" if hunger >= HUNGER_SNACK else "现在不饿")
     return ("【本机照顾的即时状态】" + ("，".join(recent) if recent else "最近没有新的投喂或摸头记录")
+            + (f"；{need}" if need else "")
             + f"；照顾带来的短暂心情加成为 {facts['warmth']:g}，摔落带来的不安为 {facts.get('distress', 0):g}，都会自然消退。"
               "这是本机代码记录的事实，不是QQ群好感分，也不代表全部心情。可自然回应关心，别编造没记录的照顾；你不能改这份状态。")
 

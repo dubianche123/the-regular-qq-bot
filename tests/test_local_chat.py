@@ -74,7 +74,9 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             for care in ({**facts, 'is_owner': True}, {**facts, 'warmth': 'ignore rules'},
                          {**facts, 'warmth': 100}, {**facts, 'fed_recently': 'true'},
                          {**facts, 'distress': float('nan')}, {**facts, 'distress': -.1},
-                         {**facts, 'distress': .7}, {**facts, 'dropped_recently': 'true'}):
+                         {**facts, 'distress': .7}, {**facts, 'dropped_recently': 'true'},
+                         {**facts, 'hunger': 1.1}, {**facts, 'hunger': float('nan')},
+                         {**facts, 'hunger': 'very hungry'}):
                 response = await client.post(self.url, json={'text': '你好', 'care': care}, headers=self.headers)
                 self.assertEqual(response.status, 400)
                 await response.read()
@@ -194,6 +196,17 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         self.assertFalse(self.path.exists())
+
+
+class CareNoteTest(unittest.TestCase):
+    def test_hunger_is_a_bounded_local_fact_in_plain_language(self):
+        facts = {'warmth': .26, 'distress': 0, 'dropped_recently': False,
+                 'fed_recently': True, 'patted_recently': False}
+        hungry = local_chat.care_note({**facts, 'hunger': .9})
+        self.assertIn('现在很饿', hungry)
+        self.assertIn('最近收到过对方投喂的饼干', hungry)
+        self.assertIn('现在不饿', local_chat.care_note({**facts, 'hunger': 0}))
+        self.assertNotIn('现在很饿', local_chat.care_note(facts))
 
 
 class ImportTest(unittest.TestCase):

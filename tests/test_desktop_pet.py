@@ -609,6 +609,12 @@ class DesktopPetTest(unittest.TestCase):
         brain.distress = .5
         self.assertIn('有点烦', self.pet.status_summary())
         self.assertEqual(brain.presence.mood, .1)
+        brain.hunger, brain.energy = .85, .2
+        brain.care_memory['feed'] = self.t[0]
+        summary = self.pet.status_summary()
+        self.assertIn('很饿', summary)
+        self.assertIn('精力不足', summary)
+        self.assertIn('刚被你喂过', summary)
 
     def advance(self, seconds, fps=30, pet=None):
         pet = pet or self.pet

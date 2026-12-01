@@ -18,7 +18,9 @@ import math
 import random
 
 from regular.pet_care import (CARE_GAIN, CARE_COOLDOWN, CARE_MAX, CARE_DECAY,
-                              DISTRESS_MAX, change, change_distress, decay, decay_distress)
+                              DISTRESS_MAX, FEED_RELIEF, HUNGER_INITIAL, HUNGER_SNACK, HUNGER_URGENT, SNACK_RELIEF,
+                              change, change_distress, decay, decay_distress, hunger_after, hunger_mood,
+                              relieve_hunger)
 from regular.pet_repertoire import Repertoire, clips as repertoire_clips
 from regular.pet_props import PropPlay
 from regular.pet_interactions import upset_reaction
@@ -327,6 +329,7 @@ BEAT_LINES = {
 DRAGON_COOLDOWN = 1500.0  # 变小龙是偶遇的惊喜：日常里至少隔二十几分钟
 # 照看这台机器的人在不在：外壳每帧只报「键盘鼠标多久没动了」这一个秒数，不含任何内容。
 OWNER_AWAY = 300.0        # 这么久没动静就当人走开了；再回来算重新坐下
+OWNER_DOZE_AFTER = 1800.0 # 白天短暂离席不急着睡，离开这么久才进入高概率长睡
 OWNER_WHILE = 1800.0      # 离开超过这么久，回来时她会好好打个招呼
 OWNER_LONG = 3 * 3600.0   # 再久就是「等你半天了」
 OWNER_NAP = 1800.0        # 人不在时她一觉最多睡这么久
@@ -427,6 +430,7 @@ class Step:
     edge_side: int = 0                 # -1 / +1: approach, peek and retreat at this screen edge
     line: str | None = None            # short, beat-specific speech
     ease: str | None = None            # flight legs: "launch" / "cruise" / "land" keep speed across waypoints
+    effect: str | None = None          # a completed self-snack relieves hunger without becoming user care
 
 
 class _Wiggle:
@@ -651,6 +655,9 @@ class PetBrain:
         self.state_until = 0.0
         self.state_source: str | None = None  # panel heartbeat / one-shot event / local conversation
         self.energy = 1.0
+        self.hunger = HUNGER_INITIAL
+        self._hunger_at = now
+        self.care_memory = {}
         self.last_interaction = now
         self.pokes: deque = deque(maxlen=6)
         self._shown = (None, None, None, None)   # strip, frame, mirrored, clip on screen
@@ -1244,6 +1251,8 @@ class PetBrain:
             self._rest_stays += 1
             return self._rest_steps(vitals)
         if self._feeling_low():
+            if self.hunger >= HUNGER_URGENT:
+                return [self._snack_step(self._spell), self._pause(self.rng.uniform(3, 5))]
             return self._low_mood_steps()
         if self.attention:
             return [Step("idle", 1.5)]
@@ -1254,8 +1263,8 @@ class PetBrain:
         if self._owes_rest:
             self._owes_rest = False
             # 你不在，她歇着歇着就睡过去了（刚睡醒的那几分钟除外）。
-            if (self.owner_away and not engaged and now - self._nap_at >= NAP_GAP
-                    and self.rng.random() < AWAY_DOZE):
+            if (self.owner_away and self._owner_gone >= OWNER_DOZE_AFTER and not engaged
+                    and now - self._nap_at >= NAP_GAP and self.rng.random() < AWAY_DOZE):
                 return self._nap_steps(now)
             # 坐着歇、人又犯困：眼皮打着架就真睡过去一会儿，不是困成那样又突然站起来。
             if (vitals.drowsy and not engaged and self._end_posture() == "sit"
@@ -1323,6 +1332,11 @@ class PetBrain:
                 self._ambient_line_at = now
         return steps
 
+    def _snack_step(self, spell):
+        snack = ((self._pick("eat", None, posture="sit") if spell == "seated" else None)
+                 or self._pick("snack", "eat"))
+        return Step(snack, effect="snack")
+
     def _pastime(self, now, vitals, spell, *, engaged, offline, mood):
         """Pick one thing to do by herself, weighted by how she feels, the room and this spell."""
         p = self.presence
@@ -1331,7 +1345,9 @@ class PetBrain:
         weights = {
             "idle": 0.65, "wander": 1.1,
             "stretch": 0.25 + (1.2 if vitals.drowsy else 0.0),
-            "tea_time": 1.1 + max(0.0, mood), "book": 1.2, "laptop": 0.65,
+            "tea_time": (0.75 + max(0.0, mood)
+                         + (2.0 + self.hunger * 1.5 if self.hunger >= HUNGER_SNACK else 0.0)),
+            "book": 1.2, "laptop": 0.65,
             "phone": 0.45 + min(1.4, p.chatter * 0.18),
             # 深夜困了打盹更勤（你还在电脑前熬夜，她也会坐着坐着睡过去）；午后偶尔眯一会儿。
             # 白天只是有点累不算困：累了去歇着、喝茶看书，不是一累就睡。
@@ -1363,9 +1379,9 @@ class PetBrain:
                 weights[name] *= 2.0
             for name in PLAY_CHOICES - {"sketch"}:
                 weights[name] *= 0.6
-        if self.owner_away and weights["nap"]:
-            # 没人在，她也歇了：很快会找个地方睡下。其余日常在对得上的段落里放大了 SPELL_BIAS 倍，
-            # 这里同样放大，保持「走开十来分钟多半睡着」的相对概率。
+        if self.owner_away and self._owner_gone >= OWNER_DOZE_AFTER and weights["nap"]:
+            # 离开很久，她也歇了：找个地方睡下。其余日常在对得上的段落里放大了 SPELL_BIAS 倍，
+            # 这里同样放大，保持长离席后愿意休息的相对概率。
             weights["nap"] = 1.5 * SPELL_BIAS
         if self.repertoire.actions:
             for name in ("headphones", "gamepad", "tail_care", "lie_chin", "popcorn", "sit",
@@ -1440,11 +1456,11 @@ class PetBrain:
                     Step("walk", target_x=inside - side * self.figure * 0.55),
                     Step("peek"), self._pause(r(5, 9))]
         if choice == "tea_time":
-            # 自动吃点心只是一段生活动作，不调用 feed，不写照顾记录或好感。
+            # 自动点心由饥饿驱动，完成时只缓解饥饿，不写成用户投喂或照顾好感。
             tea = self._pick("tea", "tea")
-            # 坐着的这一段就坐着吃，不为一口点心站起来再坐下。
-            snack = (self._pick("eat", None, posture="sit") if spell == "seated" else None) or self._pick("snack", "eat")
-            return [Step(snack), *self._activity_steps(tea, r(8, 15)), self._pause(r(4, 7))]
+            snack = self._snack_step(spell) if self.hunger >= HUNGER_SNACK else None
+            return ([snack] if snack else []) + [
+                *self._activity_steps(tea, r(8, 15)), self._pause(r(4, 7))]
         posture = "sit" if spell == "seated" else "stand"
         if choice == "book":
             reading = (self._pick("study", None, family="reading", posture=posture)
@@ -1538,11 +1554,11 @@ class PetBrain:
 
     def _nap_steps(self, now):
         self._nap_at = now
-        # 你在跟前时，睡醒了先缓一缓，不一睁眼就去找事做。你不在时照旧：白天一觉睡够就起来活动，
-        # 免得「醒来先歇」又直接接着睡过去。
-        self._owes_rest = not self.owner_away
+        long_away = self.owner_away and (self._owner_gone >= OWNER_DOZE_AFTER or self.vitals().sleepy)
+        # 长离席、夜间或精力见底才睡长觉；短暂离席的普通打盹仍按时醒来，先歇一下再找事做。
+        self._owes_rest = not long_away
         clip = self._pick("sleep", "sleep")
-        if self.owner_away:          # 一直睡到你回来（白天最多 OWNER_NAP，夜里睡到天亮）；群里有她的动静照样会醒
+        if long_away:
             return [Step(clip, hold="away"), self._pause(1)]
         return [Step(clip, self.rng.uniform(12, 25)), self._pause(1)]
 
@@ -1646,6 +1662,7 @@ class PetBrain:
         context = {"quiet": quiet, "mood": self.effective_mood, "energy": self.energy, "sleepy": vitals.drowsy,
                    "recent_clips": self.repertoire.recent}
         routine_context = {**context, "allow_furniture": manual or now - self._furniture_at >= FURNITURE_COOLDOWN,
+                           "allow_food": self.hunger >= HUNGER_SNACK,
                            "prefer_posture": "stand" if self._spell == "standing" else "sit"}
         routine = choose_routine(self.rng, self.repertoire.actions, self._ambient_families,
                                  mode=mode, **routine_context)
@@ -1674,7 +1691,9 @@ class PetBrain:
         pose = entering_rest(beats, self.repertoire.actions)
         ending = [] if pose else [self._pause(1)]
         return [*(Step(clip, duration, line=BEAT_LINES.get(clip)
-                       if not family.startswith("ambient:") or clip.startswith("scene_") else None)
+                       if not family.startswith("ambient:") or clip.startswith("scene_") else None,
+                       effect="snack" if (self._role(clip) in ("eat", "snack")
+                                          or clip in ("scene_sweet_sneak", "daily_last_cookie")) else None)
                   for clip, duration in beats if not pose or clip != pose["exit"]), *ending]
 
     def _activity_steps(self, clip, duration):
@@ -1825,7 +1844,7 @@ class PetBrain:
         self._tick_sleepy_reply(now)
         if self._air_chase is not None and self.mode == "ground" and not self._air_play_allowed(now, continuing=True):
             self._queue(Step("idle", 1.5), now=now, interrupt=True)
-        self._decay_warmth(now)
+        self._update_local_state(now)
         self.props.tick(now, self.left, self.right, self.ceiling, self.floor)
         asleep = self.clip in ASLEEP or self.hidden_asleep
         spec = self.repertoire.actions.get(self.clip, {})
@@ -1921,6 +1940,8 @@ class PetBrain:
         if self._step_done(now):
             if self._chasing_prop and step is not None and step.target_x is not None:
                 self._finish_prop_routine(now)
+            if step is not None and step.effect == "snack":
+                self._self_snack()
             self._advance(now)
             if self.step is None:
                 self._queue(*self._choose(now), now=now)
@@ -3511,15 +3532,16 @@ class PetBrain:
 
     @property
     def effective_mood(self):
-        """只读的群聊心情叠加本机照顾与惊吓；presence 本身永远不改。"""
+        """只读的群聊心情叠加本机饥饿、照顾与惊吓；presence 本身永远不改。"""
         base = self.presence.mood if self.presence.known else 0.0
-        return max(-1.0, min(1.0, base + self.warmth - self.distress))
+        return max(-1.0, min(1.0, base + self.warmth - self.distress + hunger_mood(self.hunger)))
 
-    def _decay_warmth(self, now):
-        """按真实经过的时间回落，而不是按帧数——时间跳跃也不会留下假心情。"""
+    def _update_local_state(self, now):
+        """按真实经过的时间变化，而不是按帧数——时间跳跃也不会留下假状态。"""
         self.warmth = decay(self.warmth, self._warmth_at, now)
         self.distress = decay_distress(self.distress, self._warmth_at, now)
-        self._warmth_at = now
+        self.hunger = hunger_after(self.hunger, self._hunger_at, now)
+        self._warmth_at = self._hunger_at = now
 
     def _care(self, now, kind):
         """本机照顾与摔落用共享纯规则改变心情，有上限和各自独立的冷却。
@@ -3530,17 +3552,27 @@ class PetBrain:
         if self.external_care:
             self.care_requests.append(kind)
             return "pending"
-        self._decay_warmth(now)
+        self._update_local_state(now)
         previous = self._care_at[kind]
         self.distress, distressed_at, distress_result = change_distress(self.distress, previous, kind, now)
         if kind == "drop":
             self._care_at[kind] = distressed_at
             return distress_result
+        self.care_memory[kind] = now
+        if kind == "feed":
+            self.hunger = relieve_hunger(self.hunger, FEED_RELIEF)
+            self.energy = min(1.0, self.energy + 0.15)
         self.warmth, warmed_at, result = change(self.warmth, previous, kind, now)
         self._care_at[kind] = max(warmed_at, distressed_at)
         if distress_result == "relief":
             return "gain"
         return result
+
+    def _self_snack(self):
+        if self.external_care:
+            self.care_requests.append("snack")
+            return
+        self.hunger = relieve_hunger(self.hunger, SNACK_RELIEF)
 
     def sync_care(self, care, now):
         if not isinstance(care, dict):
@@ -3558,6 +3590,10 @@ class PetBrain:
         if type(distress) in (int, float) and math.isfinite(distress):
             self.distress = max(0.0, min(DISTRESS_MAX, distress))
             self._warmth_at = now
+        hunger = care.get("hunger")
+        if type(hunger) in (int, float) and math.isfinite(hunger):
+            self.hunger = max(0.0, min(1.0, hunger))
+            self._hunger_at = now
 
     def receive_care(self, now, event):
         """A panel-confirmed effect; displaying it never applies the action again."""
@@ -3565,11 +3601,17 @@ class PetBrain:
             return
         self._seen_events.append(self._event_key(event))
         action, result = event.get("action"), event.get("result")
+        if action == "snack":
+            return
         if action not in CARE_GAIN or result not in ("gain", "cooldown", "full", "fed_full"):
             return
         offered_here = action == "feed" and self._feed_waiting
         if action == "feed":
             self._feed_waiting = False
+        if action == "pat" or result != "fed_full":
+            self.care_memory[action] = now
+        if action == "feed" and result != "fed_full":
+            self.energy = min(1.0, self.energy + 0.15)
         self.last_interaction = now
         if self.mode != "ground" or self.chat_pending:
             return
@@ -3816,7 +3858,6 @@ class PetBrain:
             self._queue(Step("peek"), Step("idle", 2), now=now, interrupt=True)
             self.say(self.rng.choice(LINES["full"]), now=now, seconds=2.6)
             return
-        self.energy = min(1.0, self.energy + 0.15)
         state = self._care(now, "feed")
         self._feed_waiting = state == "pending"
         # Sharing remains a daily scene. A user-offered cookie does not swap

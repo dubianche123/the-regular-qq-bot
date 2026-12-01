@@ -317,6 +317,14 @@ class PanelClientTest(unittest.TestCase):
         self.assertEqual(str(request.url), 'http://127.0.0.1:8877/companion/care')
         self.assertEqual(parse_qs(request.content.decode()), {'action': ['feed'], 'csrf': [self.CSRF]})
 
+    def test_self_snack_uses_the_same_confirmed_panel_state(self):
+        result = {'care': {'warmth': 0, 'hunger': .5, 'updated_at': 100},
+                  'care_event': {'id': 'snack-1', 'kind': 'care', 'action': 'snack', 'result': 'gain'}}
+        self.transport(httpx.Response(200, headers={desktop.PANEL_ID_HEADER: '1'}, json=result))
+        self.assertEqual(self.client.care('snack', self.CSRF), result)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(parse_qs(self.calls[0].content.decode()), {'action': ['snack'], 'csrf': [self.CSRF]})
+
     def test_drop_reports_its_effect_to_the_shared_panel(self):
         result = {'care': {'warmth': 0, 'distress': .2, 'updated_at': 100},
                   'care_event': {'id': 'drop-1', 'kind': 'care', 'action': 'drop', 'result': 'loss'}}

@@ -41,6 +41,18 @@ def test_quiet_filters_air_and_nonloops():
     assert choose_routine(random.Random(1), {}, quiet=True) is None
 
 
+def test_food_routines_wait_until_the_pet_is_hungry():
+    food = {"life_bread_bite": ACTIONS["life_bread_bite"]}
+    assert choose_routine(random.Random(1), food, allow_food=False) is None
+    family, beats = choose_routine(random.Random(1), food, allow_food=True)
+    assert family == "ambient:snack"
+    assert beats[0][0] == "life_bread_bite"
+
+    sweet = {name: ACTIONS[name] for branch in EPISODES["sweet"] for name, _ in branch}
+    assert choose_routine(random.Random(1), sweet, mode="story", allow_food=False) is None
+    assert choose_routine(random.Random(1), sweet, mode="story", allow_food=True)[0] == "scene:sweet"
+
+
 def test_low_mood_selects_emotion_stays_instead_of_cheerful_pastimes():
     emotions = {name: {"posture": "sit" if name == "mood_tail_hug" else "stand"}
                 for name in ("mood_pout", "mood_look_away", "mood_tail_hug")}

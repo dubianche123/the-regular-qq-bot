@@ -7,7 +7,8 @@ import random
 import pytest
 
 from regular.pet_brain import (ASLEEP, CARE_GAIN, CHATTER_SURGE_GAP, LINES, MOOD_SHIFT_GAP, OWNER_AWAY,
-                               OWNER_LATE, OWNER_LONG, OWNER_NAP, OWNER_SIT, OWNER_WHILE, PetBrain, Step)
+                               OWNER_DOZE_AFTER, OWNER_LATE, OWNER_LONG, OWNER_NAP, OWNER_SIT, OWNER_WHILE,
+                               PetBrain, Step)
 
 
 def brain(seed=7, *, adopted=False, **kwargs):
@@ -75,9 +76,18 @@ def test_a_parked_cursor_is_not_someone_watching_once_the_owner_has_left():
     assert b.pointer.near and b.pointer.since == t + 0.1
 
 
+def test_short_idle_does_not_turn_every_pause_into_a_long_sleep():
+    b = brain()
+    long_sleeps = []
+    run(b, 0.0, 900, idle=OWNER_AWAY,
+        each=lambda _: long_sleeps.append(b.step is not None and b.step.hold == "away"))
+    assert b.owner_away
+    assert not any(long_sleeps)
+
+
 def test_she_naps_while_you_are_away_and_wakes_up_to_greet_you():
     b = brain()
-    t, clips, _ = run(b, 0.0, 900, idle=OWNER_AWAY)
+    t, clips, _ = run(b, 0.0, 900, idle=OWNER_DOZE_AFTER)
     assert b.clip in ASLEEP and b.step.hold == "away"
     slept_from = b.step_started
     t, _, _ = run(b, t, 120, idle=OWNER_AWAY + 900)
@@ -91,7 +101,7 @@ def test_she_naps_while_you_are_away_and_wakes_up_to_greet_you():
 
 def test_an_unattended_nap_ends_by_itself_and_repeat_group_calls_wake_her():
     b = brain()
-    t, _, _ = run(b, 0.0, 900, idle=OWNER_AWAY)
+    t, _, _ = run(b, 0.0, 900, idle=OWNER_DOZE_AFTER)
     assert b.step.hold == "away"
     b.observe(t, ready(events=[{"kind": "mention", "ts": 1.0}]))
     assert b.clip in ASLEEP and b.step.hold == "away"
@@ -100,7 +110,7 @@ def test_an_unattended_nap_ends_by_itself_and_repeat_group_calls_wake_her():
     _, clips, _ = run(b, t, 5, idle=OWNER_AWAY + 900)
     assert b.clip not in ASLEEP and "get_up" in clips
     b = brain()
-    t, _, _ = run(b, 0.0, 900, idle=OWNER_AWAY)
+    t, _, _ = run(b, 0.0, 900, idle=OWNER_DOZE_AFTER)
     start = b.step_started
     run(b, start, OWNER_NAP + 30, idle=2 * OWNER_AWAY, fps=4)
     assert b.step_started > start

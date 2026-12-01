@@ -237,7 +237,7 @@ def _pick_family(rng, families, groups, actions, prefer_posture):
 
 def choose_routine(rng, actions, recent_families=(), *, mode="rest", quiet=False,
                    mood=0.0, energy=1.0, sleepy=False, recent_clips=(), allow_furniture=True,
-                   prefer_posture=None):
+                   allow_food=True, prefer_posture=None):
     """Return (family, [(clip, duration), ...]), or None when no clip fits.
 
     prefer_posture ("sit" / "lie" / "stand") makes routines that start in that posture more
@@ -272,6 +272,8 @@ def choose_routine(rng, actions, recent_families=(), *, mode="rest", quiet=False
                 continue
             if quiet and family not in QUIET_EPISODES:
                 continue
+            if family == "sweet" and not allow_food:
+                continue
             if family == "sleepy_read" and not sleepy:
                 continue
             if family == "tired_game" and not (sleepy or energy < 0.5):
@@ -292,12 +294,15 @@ def choose_routine(rng, actions, recent_families=(), *, mode="rest", quiet=False
             for name, spec in curated_actions(actions).items():
                 roles = QUIET_ROLES if quiet else AMBIENT_ROLES
                 if (name not in story_clips and spec.get("role") in roles
+                        and (allow_food or spec.get("role") not in ("eat", "snack"))
                         and spec.get("posture") != "air" and not spec.get("loop")):
                     groups.setdefault("once:" + spec["family"], []).append(name)
     else:
         groups = {}
         for name, spec in curated_actions(actions).items():
             if spec.get("role") not in (QUIET_ROLES if quiet else AMBIENT_ROLES) or spec.get("posture") == "air":
+                continue
+            if not allow_food and spec.get("role") in ("eat", "snack"):
                 continue
             # A one-shot cannot provide sustained accompaniment.
             if not spec.get("loop"):

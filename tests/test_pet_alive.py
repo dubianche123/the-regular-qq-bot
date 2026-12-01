@@ -24,8 +24,9 @@ import json
 from importlib.resources import files
 
 from regular.pet_repertoire import ACTIONS
-from regular.pet_brain import (ASLEEP, BREATH_ASLEEP, BREATH_AWAKE, CLIPS, COWORK_AFTER, RESTING, OWNER_AWAY, PAUSE_LOOK,
-                               PAUSE_LOOK_GAP, PLAY_CHOICES, TURN_OVER, WORK_STRETCH, PetBrain, Step)
+from regular.pet_brain import (ASLEEP, BREATH_ASLEEP, BREATH_AWAKE, CLIPS, COWORK_AFTER, RESTING, OWNER_AWAY,
+                               OWNER_DOZE_AFTER, PAUSE_LOOK, PAUSE_LOOK_GAP, PLAY_CHOICES, TURN_OVER, WORK_STRETCH,
+                               PetBrain, Step)
 
 
 def brain(seed=7, *, adopted=False):
@@ -255,6 +256,7 @@ def test_after_a_nap_with_you_here_she_rests_before_finding_something_to_do():
     b._nap_steps(0.0)
     assert b._owes_rest
     b.owner_away = True
+    b._owner_gone = OWNER_DOZE_AFTER
     b._nap_steps(0.0)
     assert not b._owes_rest                          # away: a daytime nap still ends in getting up
 

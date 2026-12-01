@@ -14,8 +14,8 @@ from unittest.mock import patch
 import pytest
 
 from regular import pet_routines
-from regular.pet_brain import (ASLEEP, CALM_PEP, CLIPS, ENGAGED_SECONDS, OWNER_AWAY, OWNER_NAP, PAUSE_CLIPS,
-                               PLAY_CHOICES, SEATED_CHOICES, PetBrain, Step)
+from regular.pet_brain import (ASLEEP, CALM_PEP, CLIPS, ENGAGED_SECONDS, OWNER_AWAY, OWNER_DOZE_AFTER,
+                               OWNER_NAP, PAUSE_CLIPS, PLAY_CHOICES, SEATED_CHOICES, PetBrain, Step)
 
 
 def brain(seed=7, *, adopted=False):
@@ -86,15 +86,15 @@ def test_alone_at_night_she_sleeps_until_you_come_back():
 def test_a_daytime_away_nap_still_ends_by_itself():
     b = brain()
     b.observe(0.0, ready())
-    b.owner_idle(0.0, 2 * OWNER_AWAY)
+    b.owner_idle(0.0, OWNER_DOZE_AFTER)
     b._queue(*b._nap_steps(0.0), now=0.0, interrupt=True)
-    run(b, 0.0, OWNER_NAP - 1, idle=2 * OWNER_AWAY)
+    run(b, 0.0, OWNER_NAP - 1, idle=OWNER_DOZE_AFTER)
     nap = b.step
     assert nap.hold == "away"
     # She gets up once the nap is long enough (she may well nod off again later: you are still away).
     t, woke = OWNER_NAP - 1, False
     while t < OWNER_NAP + 60 and not woke:
-        t, _ = run(b, t, 1, idle=2 * OWNER_AWAY)
+        t, _ = run(b, t, 1, idle=OWNER_DOZE_AFTER)
         woke = b.step is not nap
     assert woke
 

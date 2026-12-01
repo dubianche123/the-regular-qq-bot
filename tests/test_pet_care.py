@@ -1,7 +1,8 @@
 """Local care is real, bounded and temporary, shared across display clients."""
 import unittest
 
-from regular.pet_care import CareState, CARE_GAIN, CARE_MAX, DISTRESS_GAIN, DISTRESS_MAX
+from regular.pet_care import (CARE_GAIN, CARE_MAX, CARE_MEMORY, DISTRESS_GAIN, DISTRESS_MAX,
+                              FEED_RELIEF, HUNGER_INITIAL, HUNGER_RATE, SNACK_RELIEF, CareState)
 
 
 class SharedCareTest(unittest.TestCase):
@@ -69,3 +70,31 @@ class SharedCareTest(unittest.TestCase):
         self.assertEqual(result, "fed_full")
         self.assertIn("吃饱", text)
         self.assertEqual(care.snapshot(4)["warmth"], before)
+
+    def test_hunger_uses_real_elapsed_time_and_each_actual_feed_relieves_it(self):
+        care = CareState(0)
+        self.assertEqual(care.snapshot(0)["hunger"], HUNGER_INITIAL)
+        hungry = care.snapshot(7200)["hunger"]
+        self.assertAlmostEqual(hungry, HUNGER_INITIAL + 7200 * HUNGER_RATE, places=4)
+        self.assertEqual(care.apply("feed", 7200)[0], "gain")
+        self.assertAlmostEqual(care.snapshot(7200)["hunger"], hungry - FEED_RELIEF, places=4)
+        self.assertEqual(care.apply("feed", 7201)[0], "cooldown")
+        self.assertAlmostEqual(care.snapshot(7201)["hunger"], 0)
+
+    def test_self_snack_relieves_hunger_without_creating_user_care_or_a_feed_record(self):
+        care = CareState(0)
+        care.hunger = 0.8
+        result, _ = care.apply("snack", 10)
+        self.assertEqual(result, "gain")
+        self.assertAlmostEqual(care.snapshot(10)["hunger"], 0.8 + 10 * HUNGER_RATE - SNACK_RELIEF, places=4)
+        self.assertEqual(care.snapshot(10)["warmth"], 0)
+        self.assertEqual(list(care.feeds), [])
+        self.assertFalse(care.facts(10)["fed_recently"])
+        self.assertFalse(care.facts(10)["patted_recently"])
+
+    def test_recent_care_memory_outlives_the_animation_cooldown_then_expires(self):
+        care = CareState(0)
+        care.apply("pat", 0)
+        self.assertTrue(care.facts(46)["patted_recently"])
+        self.assertTrue(care.facts(CARE_MEMORY - 1)["patted_recently"])
+        self.assertFalse(care.facts(CARE_MEMORY + 1)["patted_recently"])

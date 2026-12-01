@@ -741,13 +741,51 @@ class AmbientLifeTest(unittest.TestCase):
     def test_self_served_snack_is_not_a_feed_or_care_action(self):
         b = brain()
         b.external_care = True
+        b.hunger = 0.8
         with patch.object(b, "_weighted", return_value="tea_time"):
             b._queue(*pastime(b, 0.0), now=0.0, interrupt=True)
         self.assertEqual(b.clip, "eat")
         run(b, 0.0, 5)
         self.assertEqual(b.warmth, 0.0)
         self.assertEqual(list(b.feeds), [])
-        self.assertEqual(list(b.care_requests), [])
+        self.assertEqual(list(b.care_requests), ["snack"])
+        self.assertGreater(b.hunger, 0.79)       # 面板确认后才恢复，不在显示端重复结算
+
+    def test_snack_requires_hunger_and_only_completion_relieves_it_offline(self):
+        b = brain()
+        with patch.object(b, "_weighted", return_value="tea_time"):
+            steps = pastime(b, 0.0)
+        self.assertEqual(steps[0].clip, "tea")
+        self.assertFalse(any(step.effect == "snack" for step in steps))
+
+        b.hunger = 0.8
+        with patch.object(b, "_weighted", return_value="tea_time"):
+            b._queue(*pastime(b, 0.0), now=0.0, interrupt=True)
+        b.poke(0.5)                              # 被打断的一口不算吃过
+        self.assertGreater(b.hunger, 0.79)
+
+        b = brain()
+        b.hunger = 0.8
+        with patch.object(b, "_weighted", return_value="tea_time"):
+            b._queue(*pastime(b, 0.0), now=0.0, interrupt=True)
+        run(b, 0.0, 5)
+        self.assertLess(b.hunger, 0.51)
+        self.assertEqual(b.warmth, 0)
+        self.assertEqual(list(b.feeds), [])
+        self.assertFalse(b.care_requests)
+
+    def test_very_hungry_pet_eats_instead_of_getting_stuck_in_low_mood(self):
+        b = brain()
+        b.hunger = 1.0
+        before = b.effective_mood
+        self.assertTrue(b._feeling_low())
+        b._queue(*b._choose(0.0), now=0.0, interrupt=True)
+        self.assertEqual(b.clip, "eat")
+        self.assertEqual(b.step.effect, "snack")
+        run(b, 0.0, 5)
+        self.assertLess(b.hunger, 0.71)
+        self.assertGreater(b.effective_mood, before)
+        self.assertFalse(b._feeling_low())
 
     def test_quiet_activities_last_longer_than_a_quick_gesture(self):
         b = brain()
@@ -1321,9 +1359,11 @@ class InteractionTest(unittest.TestCase):
     def test_full_cookie_receipt_does_not_start_eating_and_care_is_not_reapplied(self):
         b = PetBrain(rng=random.Random(7), now=0)
         b.external_care = True
+        b.energy = 0.5
         b.feed(1)
         b.receive_care(1.2, {"kind": "care", "action": "feed", "result": "fed_full", "id": "full",
                              "text": "吃饱啦，留着下回再吃。"})
+        self.assertEqual(b.energy, 0.5)
         self.assertEqual(b.clip, "peek")
         self.assertFalse(any(step.clip.startswith("feed_") for step in b.plan))
         self.assertFalse(b._feed_waiting)
@@ -2112,6 +2152,17 @@ class CareMoodTest(unittest.TestCase):
         self.assertEqual(b.posture(), "sit")       # 被安抚也不必为摸头站起来
         self.assertFalse(b._mood_stay_active())
 
+    def test_hunger_lowers_mood_and_an_accepted_feed_restores_hunger_and_energy(self):
+        b = brain()
+        b.hunger, b.energy = 0.9, 0.5
+        before = b.effective_mood
+        self.assertLess(before, 0)
+        b.feed(1.0)
+        self.assertAlmostEqual(b.hunger, 0.4, places=4)
+        self.assertAlmostEqual(b.energy, 0.65)
+        self.assertGreater(b.effective_mood, before)
+        self.assertEqual(b.care_memory["feed"], 1.0)
+
     def test_petting_and_feeding_really_lift_mood_without_touching_read_only_presence(self):
         b = brain()
         b.observe(0.0, ready(mood=-0.4))
@@ -2154,16 +2205,18 @@ class CareMoodTest(unittest.TestCase):
             expected = shared.snapshot(now)
             self.assertAlmostEqual(b.warmth, expected["warmth"], places=4)
             self.assertAlmostEqual(b.distress, expected["distress"], places=4)
+            self.assertAlmostEqual(b.hunger, expected["hunger"], places=4)
 
-    def test_shared_care_snapshot_syncs_distress_and_rejects_stale_snapshots(self):
+    def test_shared_care_snapshot_syncs_needs_and_rejects_stale_snapshots(self):
         b = brain()
-        b.sync_care({"warmth": 0.1, "distress": 0.4, "updated_at": 10}, 100)
-        self.assertAlmostEqual(b.effective_mood, -0.3)
+        b.sync_care({"warmth": 0.1, "distress": 0.4, "hunger": 0.8, "updated_at": 10}, 100)
+        self.assertAlmostEqual(b.effective_mood, -0.51)
         b.tick(110)
         self.assertLess(b.distress, 0.4)
-        current = (b.warmth, b.distress)
-        b.sync_care({"warmth": 0.6, "distress": 0, "updated_at": 9}, 110)
-        self.assertEqual((b.warmth, b.distress), current)
+        self.assertGreater(b.hunger, 0.8)
+        current = (b.warmth, b.distress, b.hunger)
+        b.sync_care({"warmth": 0.6, "distress": 0, "hunger": 0, "updated_at": 9}, 110)
+        self.assertEqual((b.warmth, b.distress, b.hunger), current)
 
     def test_repeating_the_same_care_within_cooldown_does_not_stack(self):
         b = brain()
