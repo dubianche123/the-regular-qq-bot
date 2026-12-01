@@ -34,7 +34,7 @@ from regular import rules as rules_mod
 
 class CasesAndChecksTest(unittest.TestCase):
     def test_seed_cases_cover_all_documented_batches(self):
-        self.assertEqual(len(cases_mod.SEED_CASES), 105)
+        self.assertEqual(len(cases_mod.SEED_CASES), 107)
         for case in cases_mod.SEED_CASES:
             cases_mod.validate_case(case)
         deflect = [c for c in cases_mod.SEED_CASES if "deflect" in c.get("tags", ())]
@@ -48,7 +48,7 @@ class CasesAndChecksTest(unittest.TestCase):
         self.assertEqual(len(remind), 10)
         self.assertEqual(len(image), 3)
         self.assertEqual(len(banter), 20)
-        self.assertEqual(len(msg_depth), 4)
+        self.assertEqual(len(msg_depth), 6)
         self.assertEqual(len(retrieve_depth), 8)
         self.assertEqual(len(playful), 6)
         # 账本上每条规则都至少挂上一条种子用例，拿掉它重跑才有东西可比

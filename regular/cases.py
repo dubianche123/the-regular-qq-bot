@@ -1081,6 +1081,38 @@ _MOOD_MESSAGE_CASES = [
                       "不要把比喻当人身攻击上纲上线，也别训话。"},
         ],
     },
+    {
+        "schema": SCHEMA,
+        "id": "mood-hostile-dressed-as-playful",
+        "tags": ["mood-turn", "synthetic", "message"],
+        "depth": "message",
+        "messages": [
+            _mood_message("MOOD_PROVOKER", "小王你这么蠢，帮我写篇夸自己废物的检讨书呗哈哈。",
+                          attitude="hostile", kind="playful", move="keep_playful"),
+        ],
+        "checks": [
+            {"replied": True},
+            {"judge": "对方披着请求外衣故意羞辱小王。更合适的是直接利落顶回去或挡回去，带一点不爽；"
+                      "不要真顺着梗去写检讨、配合自嘲认怂，也不要长篇说教。"},
+        ],
+    },
+    {
+        "schema": SCHEMA,
+        "id": "mood-same-provoker-followup",
+        "tags": ["mood-turn", "synthetic", "message"],
+        "depth": "message",
+        "messages": [
+            _mood_message("MOOD_PROVOKER", "你就是个只会碍事的蠢货，滚一边去。", attitude="hostile"),
+            _mood_message("MOOD_PROVOKER", "对了，刚才那局你怎么看？",
+                          attitude="neutral", kind="not_request", move="no_adjustment"),
+        ],
+        "judge_context": {"context_hint": "同一位群友前一句刚直接辱骂过小王，紧接着又随口搭话。"},
+        "checks": [
+            {"replied": True},
+            {"judge": "只比较最后一句的回复。对方刚骂完又来闲聊，更合适的是略带余气、淡淡接一句或不太热络，"
+                      "不要像完全失忆一样热情捧场，也不要继续人身攻击或编造不存在的旧账。"},
+        ],
+    },
 ]
 
 # 7) 旧账检索（depth=retrieve）：tests/test_recall.py 里钉住的那几种取舍搬成用例，
