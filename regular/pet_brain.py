@@ -3243,13 +3243,12 @@ class PetBrain:
             self._emit_at = now + {"z": 2.2, "note": 0.7, "heart": 0.5}.get(kind, 0.45)
         if (self.motion and now >= self._mood_mark_at and self.mode == "ground"
                 and self.clip not in ASLEEP and (band := self._mood_band())):
-            # 心情外显：好的时候头顶不时飘个音符，烦的时候嘴边叹出一小团气。
-            # 间隔从时间推出来，不占用随机数；位置跟着站、坐、趴时头的高度走。
+            # 心情外显：好的时候头顶不时飘个音符；烦的时候留给表情和姿势，不画一团呼气云。
             self._mood_mark_at = now + (16 if band > 0 else 26) + now * 7.3 % 10
-            head = (self.body_rect()[1] - self.y) / self.figure
-            self.particles.append(
-                Particle("note", 0.16 * self.facing, head + 0.05, 0.03 * self.facing, -0.2, now, 1.7) if band > 0 else
-                Particle("sigh", 0.2 * self.facing, head + 0.36, 0.1 * self.facing, 0.03, now, 1.6))
+            if band > 0:
+                head = (self.body_rect()[1] - self.y) / self.figure
+                self.particles.append(Particle("note", 0.16 * self.facing, head + 0.05,
+                                               0.03 * self.facing, -0.2, now, 1.7))
         alive = []
         for p in self.particles:
             if now - p.born < p.life:

@@ -402,21 +402,6 @@ class DesktopPetTest(unittest.TestCase):
         pet.fx.show()
         pet.fx.grab()
 
-    def test_a_sigh_is_a_visible_breath_sized_puff(self):
-        from regular.pet_brain import Particle
-        pet, brain = self.pet, self.pet.brain
-        pet.show()
-        self.settle()
-        brain.particles[:] = [Particle("sigh", 0.2, -0.6, 0.0, 0.0, self.t[0] - 0.4, 1.6)]
-        pet._sync_windows(force=True)
-        self.assertTrue(pet.fx.isVisible())
-        image = pet.fx.grab().toImage()
-        inked = [(x, y) for x in range(0, image.width(), 2) for y in range(0, image.height(), 2)
-                 if image.pixelColor(x, y).alpha() > 200]
-        self.assertTrue(inked)
-        width = (max(x for x, _ in inked) - min(x for x, _ in inked)) / image.devicePixelRatio()
-        self.assertTrue(brain.figure * 0.08 <= width <= brain.figure * 0.3)   # a breath, not the body-sized poof
-
     def test_sprite_bank_loads_strips_on_demand_and_evicts_lru(self):
         bank = SpriteBank()
         self.assertEqual(len(bank.frames.cache), 0)

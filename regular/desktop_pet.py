@@ -815,13 +815,10 @@ def _particle(painter, kind, figure, age, seed=0.0):
         painter.setBrush(QColor("#ff8a3d"))
         painter.drawEllipse(QPointF(0, 0), s, s)
         return
-    if kind in ("cloud", "sigh"):
+    if kind == "cloud":
         # Opaque at once so the swap underneath never shows, then it swells and thins.
-        # A sigh is the same puff at breath size, with a darker rim so it reads on a pale wallpaper.
-        sigh = kind == "sigh"
-        r = figure * ((0.04 + 0.025 * age) if sigh else (0.14 + 0.1 * age))
-        painter.setPen(QPen(QColor(112, 118, 150, 220) if sigh else QColor(185, 170, 220, 160),
-                            max(1.0, figure * 0.008)))
+        r = figure * (0.14 + 0.1 * age)
+        painter.setPen(QPen(QColor(185, 170, 220, 160), max(1.0, figure * 0.008)))
         painter.setBrush(QColor(255, 253, 250))
         for dx, dy, k in ((0, 0, 1.0), (-0.55, 0.2, 0.7), (0.55, 0.22, 0.72), (0.05, -0.45, 0.66)):
             painter.drawEllipse(QPointF(dx * r, dy * r), r * k, r * k * 0.92)

@@ -306,13 +306,13 @@ def test_a_mood_turn_waits_until_your_interaction_and_real_work_are_over():
     assert "hop" in clips and set(LINES["mood_up"]) & set(said)
 
 
-def test_her_mood_shows_all_the_time_and_being_cared_for_stops_the_sighing():
+def test_bad_mood_uses_body_language_without_a_breath_cloud():
     b = brain()
     resting(b)
     b.observe(0.0, ready(mood=-0.4))
     seen = set()
     t, _, _ = run(b, 0.0, 70, each=lambda t: seen.update(p.kind for p in b.particles))
-    assert seen == {"sigh"}                               # 烦的时候不时叹口气
+    assert not seen                                        # 烦的时候不靠嘴边冒云表达
     b.warmth, b._warmth_at = 2 * CARE_GAIN["feed"], t    # 被哄好了一阵：-0.4 + 0.52
     assert b.effective_mood > -0.3
     b.particles.clear()
