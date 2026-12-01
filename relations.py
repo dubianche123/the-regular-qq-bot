@@ -26,6 +26,7 @@
 （只用来改写历史文本，不进上下文），见文件末尾。
 """
 
+import math
 import re
 import time
 
@@ -35,6 +36,8 @@ import wordfilter
 
 SCORE_MIN, SCORE_MAX = -100, 100
 DELTA_MIN, DELTA_MAX = -3, 3       # 单次交互的情感变化上限，防止一句话蹦到天花板
+ATTITUDE_MEMORY = 2 * 3600.0       # 近期善意/恶意短时记忆（2 小时）：记得刚被谁惹过，不记一辈子
+MOOD_PENALTY_WINDOW = 2 * 3600.0   # 同一人在 2 小时内最多扣一次全局心情，防止被连骂刷爆
 
 # (下界, key, 通用称谓)。按分数线从低到高排列。
 LEVELS = [
@@ -230,6 +233,17 @@ class RelationStore:
             })
             if restored_rec.get("mode") not in PERSONA_MODES:
                 restored_rec.pop("mode", None)
+            if restored_rec.get("recent_attitude") not in ("warm", "hostile"):
+                restored_rec.pop("recent_attitude", None)
+                restored_rec.pop("recent_attitude_at", None)
+            elif (type(restored_rec.get("recent_attitude_at")) not in (int, float)
+                  or not math.isfinite(restored_rec["recent_attitude_at"])):
+                restored_rec.pop("recent_attitude", None)
+                restored_rec.pop("recent_attitude_at", None)
+            penalty_at = restored_rec.get("recent_mood_penalty_at")
+            if penalty_at is not None and (type(penalty_at) not in (int, float)
+                                           or not math.isfinite(penalty_at)):
+                restored_rec.pop("recent_mood_penalty_at", None)
             self._restore_pin(k, restored_rec)
             self.records[k] = restored_rec
             restored += 1
@@ -307,6 +321,27 @@ class RelationStore:
         # 以前跨一个台阶（±10 分）会排一句「我俩好像更熟了」让它当场说出来（pending_milestone）。
         # 2026-11-16 撤了：交情是内心戏不是台词，变化只体现在说话的分寸上（build_relation_note）。
         return rec["score"], old_level, new_level
+
+    def remember_attitude(self, group_id, member_openid, direction, now=None):
+        """记下该人最近的善意/恶意方向（只记方向与时间，不存原话或 ID）。"""
+        if direction not in ("warm", "hostile"):
+            raise ValueError("unknown attitude")
+        now = time.time() if now is None else now
+        rec = self.get(group_id, member_openid)
+        rec["recent_attitude"] = direction
+        rec["recent_attitude_at"] = now
+        return rec
+
+    def consume_mood_penalty(self, group_id, member_openid, now=None):
+        """同一人在 MOOD_PENALTY_WINDOW 内最多触发一次全局负心情扣减。"""
+        now = time.time() if now is None else now
+        rec = self.get(group_id, member_openid)
+        stamp = rec.get("recent_mood_penalty_at")
+        if (type(stamp) in (int, float) and math.isfinite(stamp)
+                and 0 <= now - stamp < MOOD_PENALTY_WINDOW):
+            return False
+        rec["recent_mood_penalty_at"] = now
+        return True
 
     def set_nick(self, group_id, member_openid, nick, source="claim"):
         """写入**主名**（这个人的权威称呼）。source 只有两个合法值：
@@ -454,6 +489,57 @@ def build_relation_note(rec, member_openid, now=None, other_names=None,
     if interaction_mode in PERSONA_MODES:
         lines.append(f"- 相处风格：{PERSONA_MODES[interaction_mode]}（风格之内照上面的分寸来）")
     return "\n".join(lines)
+
+
+def recent_attitude_of(rec, now=None):
+    """返回该人在 ATTITUDE_MEMORY 窗口内最近的态度方向（'warm' / 'hostile' / None）。"""
+    now = time.time() if now is None else now
+    rec = rec or {}
+    direction = rec.get("recent_attitude")
+    stamp = rec.get("recent_attitude_at")
+    if (direction not in ("warm", "hostile")
+            or type(stamp) not in (int, float) or not math.isfinite(stamp)
+            or not 0 <= now - stamp <= ATTITUDE_MEMORY):
+        return None
+    return direction
+
+
+def build_attitude_note(rec, current_delta, *, mood_v=0.0, now=None):
+    """把当前态度、该人的近期互动、关系深浅和当前心情合成一句短指引。
+
+    放在【称呼与分寸】之后，只在惹事/余气/和解轮次非空；无关群友返回空串，绝不迁怒。
+    """
+    rec = rec or {}
+    previous = recent_attitude_of(rec, now=now)
+    close = int(rec.get("score") or 0) >= 10
+    upset = previous == "hostile" or mood_v <= -0.3
+
+    if current_delta == -1:
+        if close:
+            if upset:
+                return ("【这轮态度】对方又来惹你了，你这会儿本来就烦，别按平时那样认怂或陪演；"
+                        "照熟人口气直接利落顶一句把话挡回去，不用说教。")
+            return ("【这轮态度】这句是冲你来的冒犯，别按平时那样认怂或陪演；"
+                    "照熟人平时口气利落吐槽、顶回去一句就行，别端着说教。")
+        if upset:
+            return ("【这轮态度】对方又来冒犯你，你这会儿已经有点烦了；"
+                    "简短干脆地顶一句或直接挡回去，别展开，对方有正事就简单答。")
+        return ("【这轮态度】这句冒犯是冲你来的，不用陪着接梗；"
+                "照你平时的口气简短顶一句或直接挡回去就行，对方有正事就照常答。")
+
+    if current_delta == 1:
+        if previous == "hostile":
+            return ("【这轮态度】对方刚惹过你，但这句是在示好给台阶；"
+                    "顺着接住，不用揪着刚才不放。")
+        return ""
+
+    if previous == "hostile":
+        if mood_v <= -0.3:
+            return ("【这轮态度】这位刚才惹过你，你这会儿火气还没全消；"
+                    "问正事就正常简短答，闲聊就冷淡接两句，不用装热络，也别主动翻旧账。")
+        return ("【这轮态度】这位刚才惹过你，你还有点余气；"
+                "问正事就正常答，闲聊就淡淡接两句，不用装热络，也别主动翻旧账。")
+    return ""
 
 
 # ══════════════════════════ 旧称呼台账 ══════════════════════════

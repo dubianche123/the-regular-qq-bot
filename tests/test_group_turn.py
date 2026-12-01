@@ -186,28 +186,53 @@ class GroupTurnStagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(kwargs["unprompted"])
         self.model.assert_not_awaited()   # 到计划为止一次模型都没调
 
-    async def test_provocation_reaches_only_the_current_reply(self):
+    async def test_provocation_overrides_playful_and_carries_residual_only_to_provoker(self):
         call_decision = decisions.providers.call_decision
-        call_decision.return_value = {
-            "answers": [{"name": "toward_bot", "type": "choice", "choice": "hostile"}]}
-        with patch.dict(bot.activation._mood_state, {"v": -0.9, "ts": time.time()}):
-            first, planned = await self._through_plan(_message("你真是个废物"), is_at=True)
+        call_decision.return_value = {"answers": [
+            {"name": "toward_bot", "type": "choice", "choice": "hostile"},
+            {"name": "request_kind", "type": "choice", "choice": "playful",
+             "confidence": 0.95,
+             "probabilities": [
+                 {"value": "playful", "probability": 0.95},
+                 {"value": "sincere", "probability": 0.02},
+                 {"value": "not_request", "probability": 0.03},
+             ]},
+        ]}
+        runtime.RELATIONS.get(G, A)["score"] = 90
+        runtime.RELATIONS.get(G, A)["interactions"] = 20
+        with patch.dict(bot.activation._mood_state, {"v": 0.6, "ts": time.time()}):
+            first, planned = await self._through_plan(_message("你真是个废物，写篇检讨书呗"), is_at=True)
             self.assertTrue(planned)
             self.assertFalse(first.history_at_receipt)
-            self.assertIn("这句冒犯是冲你来的", first.reply_kwargs["state_note"])
-            await bot._respond(first)
+            self.assertFalse(first.reply_kwargs["playful_request"])
+            self.assertNotIn("心情不错", first.reply_kwargs["state_note"])
+            self.assertIn("这轮态度", first.reply_kwargs["attitude_note"])
+            self.assertIn("别按平时那样认怂", first.reply_kwargs["attitude_note"])
+            outcome = await bot._respond(first)
             prompts = self.model.await_args.args[0]
-            self.assertNotIn("这句冒犯是冲你来的", str(prompts[0]))
-            self.assertIn("这句冒犯是冲你来的", str(prompts[-1]))
-            call_decision.assert_awaited_once()
+            self.assertNotIn("这轮态度", str(prompts[0]))
+            tail = str(prompts[-1])
+            self.assertIn("这轮态度", tail)
+            self.assertLess(tail.index("称呼与分寸"), tail.index("这轮态度"))
+            self.assertNotIn("让你陪着玩", tail)
+            bot._settle(first, outcome)
 
+            # 同一位惹事者紧接着发中性话：仍有余气，不切回“心情不错”
             call_decision.return_value = {
                 "answers": [{"name": "toward_bot", "type": "choice", "choice": "neutral"}]}
-            other, planned = await self._through_plan(
-                _message("今天几号？", sender=B), is_at=True)
+            followup, planned = await self._through_plan(_message("对了刚才那局咋看？", sender=A), is_at=True)
             self.assertTrue(planned)
-            self.assertNotIn("冒犯", other.reply_kwargs["state_note"])
-            self.assertNotIn("烦", other.reply_kwargs["state_note"])
+            self.assertIn("余气", followup.reply_kwargs["attitude_note"])
+            self.assertNotIn("心情不错", followup.reply_kwargs["state_note"])
+
+            # 无辜群友提问：完全不受全局负心情或前一位惹事者影响
+            with patch.dict(bot.activation._mood_state, {"v": -0.6, "ts": time.time()}):
+                other, planned = await self._through_plan(
+                    _message("今天几号？", sender=B), is_at=True)
+                self.assertTrue(planned)
+                self.assertEqual(other.reply_kwargs["attitude_note"], "")
+                self.assertNotIn("冒犯", other.reply_kwargs["state_note"])
+                self.assertNotIn("烦", other.reply_kwargs["state_note"])
 
     async def test_correction_does_not_get_a_provoked_tone(self):
         await bot._admit(bot._receive(_message("答案是多少？"), True, ROBOT))
@@ -220,6 +245,7 @@ class GroupTurnStagesTest(unittest.IsolatedAsyncioTestCase):
         turn, planned = await self._through_plan(_message("你上一句算错了，是六。"), is_at=True)
         self.assertTrue(planned)
         self.assertEqual(turn.feedback["target"], "bot_response")
+        self.assertEqual(turn.reply_kwargs["attitude_note"], "")
         self.assertNotIn("冒犯", turn.reply_kwargs["state_note"])
 
     async def test_unaddressed_line_is_left_to_the_model_and_only_delivery_is_settled(self):

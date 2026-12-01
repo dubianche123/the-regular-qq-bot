@@ -107,19 +107,33 @@ class DailyCapTest(unittest.TestCase):
     def test_insult_still_costs_affinity(self):
         self.assertEqual(self._settle("hostile"), -1)
 
-    def test_only_warmth_carries_into_global_mood(self):
+    def test_repeated_hostility_from_same_speaker_docks_global_mood_only_once_per_window(self):
         with patch.object(bot.activation, "note_mood") as note_mood:
             for _ in range(config.AFFINITY_DAILY_LOSS_CAP + 1):
                 self._settle("hostile")
-            note_mood.assert_not_called()
+            self.assertEqual(note_mood.call_count, 1)
+            self.assertEqual(note_mood.call_args_list[0].args, (-1,))
+            # 另一位群友在窗口内直接冒犯仍可触发他自己的那一笔
+            other_turn = SimpleNamespace(group_id=GROUP, sender_openid="OID-AFF-OTHER", user_text="……",
+                                         feedback={"toward_bot": "hostile", "target": None})
+            bot._settle(other_turn, ("正文", None, object()))
+            self.assertEqual(note_mood.call_count, 2)
+            self.assertEqual(note_mood.call_args_list[1].args, (-1,))
             self._settle("warm")
-            note_mood.assert_called_once_with(1)
+            self.assertEqual(note_mood.call_count, 3)
+            self.assertEqual(note_mood.call_args_list[2].args, (1,))
+            rec = runtime.RELATIONS.get(GROUP, OID, create=False)
+            self.assertEqual(rec["recent_attitude"], "warm")
 
     def test_hostility_inside_feedback_on_its_reply_costs_nothing(self):
-        """被指出问题、嫌插话时机不对：那是反馈，不扣交情。"""
-        self.assertEqual(self._settle("hostile", target="bot_response"), 0)
+        """被指出问题、嫌插话时机不对：那是反馈，不扣交情，也不记恶意或扣心情。"""
+        with patch.object(bot.activation, "note_mood") as note_mood:
+            self.assertEqual(self._settle("hostile", target="bot_response"), 0)
+            note_mood.assert_not_called()
+        rec = runtime.RELATIONS.get(GROUP, OID, create=False)
+        self.assertNotIn("recent_attitude", rec)
 
-    def test_only_delivered_reaction_to_direct_hostility_signals_the_pet(self):
+    def test_only_delivered_reaction_to_direct_hostility_signals_the_pet_and_mood(self):
         turn = SimpleNamespace(group_id=GROUP, sender_openid=OID, back_off=False,
                                message=SimpleNamespace(id="m-pet"),
                                feedback={"toward_bot": "hostile", "target": "direct"})
@@ -136,10 +150,13 @@ class DailyCapTest(unittest.TestCase):
             turn.feedback["target"] = "bot_response"
             bot._settle(turn, ("正文", None, delivered))
             append.assert_not_called()
+            note_mood.assert_not_called()
             turn.feedback["target"] = "direct"
             bot._settle(turn, ("正文", None, delivered))
             append.assert_called_once_with("provoked", GROUP, source_message_id="m-pet")
-            note_mood.assert_not_called()
+            note_mood.assert_called_once()
+            self.assertEqual(note_mood.call_args.args, (-1,))
+            self.assertEqual(runtime.RELATIONS.get(GROUP, OID, create=False)["recent_attitude"], "hostile")
 
     def test_digest_settlement_respects_the_cap_too(self):
         """压缩结算一次能到 ±6，它要是绕过封顶，封顶就形同虚设。"""

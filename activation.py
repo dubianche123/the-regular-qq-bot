@@ -4,8 +4,9 @@
 
 - 作息/生物钟：消息自带时间戳。凌晨的消息是「把人吵醒」—— 真回了也带着起床气；
   这不是一个定时器，是看消息几点发的。
-- 心情：收到善意时暖一笔，读取时按半衰期自然回中。落 state.json（mood 键），重启不丢。
-  直接冒犯只影响它面对当前这句话的语气。旧存档里的负心情仍可让桌宠自然恢复。
+- 心情：正向善意慢慢积暖（6 小时半衰期）；直接冒犯会扣一笔全局心情（同一人 2 小时内最多扣一次，
+  下限 -0.75，2 小时半衰期更快消退），让桌宠与对惹事者的语气真正联动；不迁怒其他无辜群友。
+  落 state.json（mood 键），重启不丢。
 
 亲密度 2026-11-16 起不再进这里：它以前决定能看到几条背景、乘在插嘴意愿上，现在只管怎么说
 （relations.build_relation_note）。对外入口：state_now() → 状态自述；主动开口另有 proactive_ok。
@@ -39,8 +40,12 @@ def circadian(hour=None):
 
 
 # ── 心情 ──
-_MOOD_HALFLIFE = 6 * 3600.0
+_MOOD_HALFLIFE = 6 * 3600.0            # 正向心情 6 小时半衰期
+_NEGATIVE_MOOD_HALFLIFE = 2 * 3600.0   # 负向心情 2 小时半衰期：生气会自己消，不会拖一整天
 _MOOD_MAX = 1.0
+_MOOD_MIN = -0.75                      # 负向温和下限，避免多人或连续冲突把心情压死
+_MOOD_GAIN_STEP = 0.25
+_MOOD_LOSS_STEP = 0.40                 # 单次有效冒犯能跨过桌宠低落线 (-0.3)，约 50 分钟自然缓和
 _mood_state = {"v": 0.0, "ts": 0.0}
 
 
@@ -58,15 +63,23 @@ def dump_mood_into(data):
         data["mood"] = {"v": round(_mood_state["v"], 3), "ts": _mood_state["ts"]}
 
 
+def _decay_value(v, ts, now):
+    if not ts or v != v:
+        return 0.0
+    dt = max(0.0, now - ts)
+    halflife = _NEGATIVE_MOOD_HALFLIFE if v < 0 else _MOOD_HALFLIFE
+    return v * (0.5 ** (dt / halflife))
+
+
 def _decay(now):
-    dt = max(0.0, now - _mood_state["ts"])
-    return _mood_state["v"] * (0.5 ** (dt / _MOOD_HALFLIFE))
+    return _decay_value(_mood_state["v"], _mood_state["ts"], now)
 
 
 def note_mood(delta, now=None):
-    """每轮好感度结算后喂一笔（delta 是裁剪过的方向值，正=被善待）。"""
+    """每轮好感度结算后喂一笔（正=被善待，负=被直接冒犯，已由调用方按人限流）。"""
     now = time.time() if now is None else now
-    v = max(-_MOOD_MAX, min(_MOOD_MAX, _decay(now) + delta * 0.25))
+    step = delta * (_MOOD_LOSS_STEP if delta < 0 else _MOOD_GAIN_STEP)
+    v = max(_MOOD_MIN, min(_MOOD_MAX, _decay(now) + step))
     _mood_state["v"] = v
     _mood_state["ts"] = now
 
@@ -87,9 +100,7 @@ def mood_from_state(raw, now=None):
     except (TypeError, ValueError):
         return 0.0
     now = time.time() if now is None else now
-    if not ts or v != v:
-        return 0.0
-    return v * (0.5 ** (max(0.0, now - ts) / _MOOD_HALFLIFE))
+    return _decay_value(v, ts, now)
 
 
 # 以前这里还有两样跟着亲密度走的东西，2026-11-16 撤了：
@@ -99,8 +110,12 @@ def mood_from_state(raw, now=None):
 
 
 # ── 总装 ──
-def state_line(label, mood_v, *, provoked=False):
-    """把作息 + 心情渲染成一段注入提示词的状态自述。没什么可说时返回空串。"""
+def state_line(label, mood_v, *, suppress_good_mood=False):
+    """把作息 + 心情渲染成一段注入提示词的状态自述。没什么可说时返回空串。
+
+    负向情绪不再直接灌进全局状态自述（避免迁怒无辜群友）；针对惹事者的反应与余气
+    统一由 relations.build_attitude_note 在称呼与分寸之后生成。
+    """
     bits = []
     # 只写「话该怎么说」，不写「你刚醒」这种它能念出来的情节（2026-11-03）：luna 照着状态自述
     # 开口「我这刚醒，脑内地图还在转圈」，还拿它躲问题；11-01 到 11-03 一共 27 句。
@@ -109,10 +124,7 @@ def state_line(label, mood_v, *, provoked=False):
         bits.append("夜很深了：回复要短，带点不耐烦的困，别展开任何话题")
     elif label == "熬到半夜":
         bits.append("夜深了，你有点撑不住了：回复更短更含糊，别开新话题")
-    if provoked:
-        bits.append("这句冒犯是冲你来的。照你平时的口气，接住原话顶一句就够了。"
-                    "对方有正事就照常答")
-    elif mood_v >= 0.3:
+    if not suppress_good_mood and mood_v >= 0.3:
         bits.append("你今天心情不错：更愿意接梗闲聊两句")
     if not bits:
         return ""
@@ -120,11 +132,11 @@ def state_line(label, mood_v, *, provoked=False):
             + "。（这是你的真实体感，只管你说话的劲头；别念出来，也别拿它当不回答的理由）")
 
 
-def state_now(hour=None, now=None, *, provoked=False):
+def state_now(hour=None, now=None, *, suppress_good_mood=False):
     """这一刻的状态自述（作息 + 心情），注入提示词用；没什么可说时为空串。"""
     now = time.time() if now is None else now
     _, label = circadian(hour)
-    return state_line(label, current_mood(now), provoked=provoked)
+    return state_line(label, current_mood(now), suppress_good_mood=suppress_good_mood)
 
 
 # ── 主动性 ──

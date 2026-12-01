@@ -58,6 +58,21 @@ class MoodTest(unittest.TestCase):
             activation.current_mood(1000.0)
         self.assertLess(activation.current_mood(1000.0 + activation._MOOD_HALFLIFE), 1.0)
 
+    def test_negative_mood_is_bounded_and_decays_faster_than_positive(self):
+        activation.note_mood(-1, now=1000.0)
+        self.assertAlmostEqual(activation.current_mood(1000.0), -0.40)
+        # 2 小时半衰期：比正向 6 小时回中更快
+        self.assertAlmostEqual(
+            activation.current_mood(1000.0 + activation._NEGATIVE_MOOD_HALFLIFE), -0.20, places=3)
+        self.assertAlmostEqual(
+            activation.mood_from_state({"v": -0.40, "ts": 1000.0},
+                                       now=1000.0 + activation._NEGATIVE_MOOD_HALFLIFE),
+            -0.20, places=3)
+        # 温和下限 -0.75，不压到死角
+        for _ in range(5):
+            activation.note_mood(-1, now=1000.0)
+        self.assertAlmostEqual(activation.current_mood(1000.0), activation._MOOD_MIN)
+
     def test_dump_and_hydrate_roundtrip(self):
         activation.note_mood(+2, now=1000.0)
         data = {}
@@ -81,13 +96,11 @@ class StateLineTest(unittest.TestCase):
         """早上只留插嘴意愿打折；「你刚醒没多久」被它念成了躲问题的借口。"""
         self.assertEqual(activation.state_line("刚睡醒", 0.0), "")
 
-    def test_legacy_negative_mood_does_not_color_group_replies(self):
-        self.assertEqual(activation.state_line("", -0.95), "")
+    def test_negative_mood_does_not_spill_into_generic_group_replies(self):
+        self.assertEqual(activation.state_line("", -0.75), "")
 
-    def test_current_provocation_sets_tone_even_from_a_good_mood(self):
-        line = activation.state_line("", 0.8, provoked=True)
-        self.assertIn("这句冒犯是冲你来的", line)
-        self.assertNotIn("心情不错", line)
+    def test_good_mood_can_be_suppressed_for_a_provoker_turn(self):
+        self.assertEqual(activation.state_line("", 0.8, suppress_good_mood=True), "")
         self.assertIn("心情不错", activation.state_line("", 0.8))
 
     def test_nothing_to_say_is_empty(self):

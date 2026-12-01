@@ -23,7 +23,7 @@ def hunger_after(hunger, previous, now):
 
 
 def hunger_mood(hunger):
-    return -max(0.0, hunger - 0.5) * 0.7
+    return -max(0.0, hunger - 0.5)
 
 
 def relieve_hunger(hunger, amount):

@@ -2210,7 +2210,7 @@ class CareMoodTest(unittest.TestCase):
     def test_shared_care_snapshot_syncs_needs_and_rejects_stale_snapshots(self):
         b = brain()
         b.sync_care({"warmth": 0.1, "distress": 0.4, "hunger": 0.8, "updated_at": 10}, 100)
-        self.assertAlmostEqual(b.effective_mood, -0.51)
+        self.assertAlmostEqual(b.effective_mood, -0.6)
         b.tick(110)
         self.assertLess(b.distress, 0.4)
         self.assertGreater(b.hunger, 0.8)

@@ -2,7 +2,8 @@
 import unittest
 
 from regular.pet_care import (CARE_GAIN, CARE_MAX, CARE_MEMORY, DISTRESS_GAIN, DISTRESS_MAX,
-                              FEED_RELIEF, HUNGER_INITIAL, HUNGER_RATE, SNACK_RELIEF, CareState)
+                              FEED_RELIEF, HUNGER_INITIAL, HUNGER_RATE, HUNGER_URGENT,
+                              SNACK_RELIEF, CareState, hunger_mood)
 
 
 class SharedCareTest(unittest.TestCase):
@@ -98,3 +99,7 @@ class SharedCareTest(unittest.TestCase):
         self.assertTrue(care.facts(46)["patted_recently"])
         self.assertTrue(care.facts(CARE_MEMORY - 1)["patted_recently"])
         self.assertFalse(care.facts(CARE_MEMORY + 1)["patted_recently"])
+
+    def test_urgent_hunger_reaches_the_low_mood_threshold(self):
+        self.assertEqual(hunger_mood(0.5), 0.0)
+        self.assertLessEqual(hunger_mood(HUNGER_URGENT), -0.3)

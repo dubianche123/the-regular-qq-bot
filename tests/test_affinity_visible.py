@@ -46,6 +46,61 @@ class InsultIsJudgedAsHostileTest(unittest.TestCase):
         self.assertIn("swearing in jest", q["instructions"])
 
 
+class AttitudeNoteTest(unittest.TestCase):
+    def test_hostility_distinguishes_close_and_distant_speakers_without_preaching(self):
+        close = relations.build_attitude_note({"score": 60}, -1, mood_v=0.0, now=1000)
+        self.assertIn("这轮态度", close)
+        self.assertIn("别按平时那样认怂", close)
+        self.assertIn("熟人", close)
+        close_upset = relations.build_attitude_note(
+            {"score": 60, "recent_attitude": "hostile", "recent_attitude_at": 900},
+            -1, mood_v=-0.4, now=1000)
+        self.assertIn("本来就烦", close_upset)
+
+        distant = relations.build_attitude_note({}, -1, mood_v=0.0, now=1000)
+        self.assertIn("不用陪着接梗", distant)
+        self.assertNotIn("熟人", distant)
+
+    def test_recent_hostility_gives_person_scoped_residual_chill_and_reconciles_on_warmth(self):
+        rec = {"recent_attitude": "hostile", "recent_attitude_at": 900}
+        chill = relations.build_attitude_note(rec, 0, mood_v=0.0, now=1000)
+        self.assertIn("余气", chill)
+        self.assertIn("问正事就正常答", chill)
+        self.assertIn("别主动翻旧账", chill)
+        stronger = relations.build_attitude_note(rec, 0, mood_v=-0.4, now=1000)
+        self.assertIn("火气还没全消", stronger)
+
+        repaired = relations.build_attitude_note(rec, 1, mood_v=-0.4, now=1000)
+        self.assertIn("示好给台阶", repaired)
+        self.assertEqual(relations.build_attitude_note(
+            rec, 0, mood_v=-0.4, now=900 + relations.ATTITUDE_MEMORY + 1), "")
+
+    def test_innocent_bystander_gets_no_attitude_note_even_when_global_mood_is_low(self):
+        self.assertEqual(relations.build_attitude_note({}, 0, mood_v=-0.75, now=1000), "")
+        self.assertEqual(relations.build_attitude_note({}, 1, mood_v=-0.75, now=1000), "")
+        warm_rec = {"recent_attitude": "warm", "recent_attitude_at": 900}
+        self.assertEqual(relations.build_attitude_note(warm_rec, 0, mood_v=-0.75, now=1000), "")
+
+    def test_attitude_memory_and_mood_penalty_window_are_code_owned_and_bounded(self):
+        store = relations.RelationStore()
+        rec = store.remember_attitude("g", "u", "hostile", now=100)
+        self.assertEqual((rec["recent_attitude"], rec["recent_attitude_at"]), ("hostile", 100))
+        with self.assertRaises(ValueError):
+            store.remember_attitude("g", "u", "arbitrary", now=101)
+
+        self.assertTrue(store.consume_mood_penalty("g", "u", now=100))
+        self.assertFalse(store.consume_mood_penalty("g", "u", now=100 + relations.MOOD_PENALTY_WINDOW - 1))
+        self.assertTrue(store.consume_mood_penalty("g", "other", now=120))
+        self.assertTrue(store.consume_mood_penalty("g", "u", now=100 + relations.MOOD_PENALTY_WINDOW))
+
+        restored = relations.RelationStore()
+        restored.hydrate({"g|bad": {"score": 0, "recent_attitude": "invalid",
+                                    "recent_attitude_at": "bad", "recent_mood_penalty_at": float("nan")}})
+        bad = restored.get("g", "bad", create=False)
+        self.assertNotIn("recent_attitude", bad)
+        self.assertNotIn("recent_mood_penalty_at", bad)
+
+
 class TierShowsUpAsToneTest(unittest.TestCase):
     REC = {"score": 12, "nick": "阿强", "interactions": 20, "last_seen": 0, "first_seen": 0}
 

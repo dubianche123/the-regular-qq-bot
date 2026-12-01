@@ -94,6 +94,19 @@ class HarnessOrderTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(piece, tail)
         self.assertTrue(tail.rstrip().endswith("老张今天来了吗"))
 
+    async def test_attitude_note_only_in_tail_after_relation_note(self):
+        """按人限定的【这轮态度】只能进动态尾层，且必须排在【称呼与分寸】之后。"""
+        msgs = await self.grab(
+            "th_attitude_order", "你这话什么意思",
+            state_note="【小王当前状态】夜很深了",
+            relation_note="【称呼与分寸】熟人",
+            attitude_note="【这轮态度】这句是冲你来的冒犯")
+        head = "\n".join(m["content"] for m in msgs[:-1])
+        tail = msgs[-1]["content"]
+        self.assertNotIn("这轮态度", head)
+        self.assertLess(tail.index("小王当前状态"), tail.index("称呼与分寸"))
+        self.assertLess(tail.index("称呼与分寸"), tail.index("这轮态度"))
+
     async def test_knowledge_and_search_notes_only_in_tail(self):
         """知识库与联网搜索都是随问题变化的外部材料，只能进本轮信封。"""
         msgs = await self.grab(
