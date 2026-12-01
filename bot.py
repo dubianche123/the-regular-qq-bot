@@ -967,8 +967,7 @@ async def get_ai_reply(session_id, user_text, is_owner=False,
         if prior_search_note and not back_off:
             bits.append(prior_search_note)
         if state_note:
-            # 激活度（2026-10-19）：作息 + 心情的实时状态自述——深夜被吵醒/有点烦，
-            # 模型顺着这个体感说话。放最后一段，随轮次变化的内容一律压末尾。
+            # 本轮的作息、心情和被冒犯的反应只进动态层。
             bits.append(state_note)
         if (config.PERSONAL_MEMORY_ENABLED and personal_note
                 and not feedback_note
@@ -2644,8 +2643,8 @@ async def digest_loop():
 
 
 # ── 主动性（2026-10-19，麦麦/Agent Mind 式轻量版）──
-# 心情、作息、群温都合适时自己开个话头。话头取自最近的群聊背景——主动不等于凭空造梗。
-# 所有闸门在 activation.proactive_ok（4 小时间隔 / 群静默 10min~6h / 白天 / 心情不差）。
+# 作息、群温合适时自己开个话头。话头取自最近的群聊背景。
+# 所有闸门在 activation.proactive_ok（4 小时间隔 / 群静默 10min~6h / 白天）。
 _last_proactive = {}
 
 
@@ -2666,8 +2665,7 @@ async def proactive_loop():
             last_msg_ts = max(float(x.get("time") or 0) for x in buf)
             slot = (runtime.STATE.data.get("groups") or {}).get(gid) or {}
             last_proactive = max(_last_proactive.get(gid, 0), float(slot.get("last_proactive") or 0))
-            ok, why = activation.proactive_ok(
-                mood_v, hour, now, last_proactive, last_msg_ts)
+            ok, why = activation.proactive_ok(hour, now, last_proactive, last_msg_ts)
             if not ok:
                 continue
             fresh = [b for b in buf if now - float(b.get("time") or 0)
@@ -4125,13 +4123,13 @@ async def _plan_scene(turn):
     user_text = quote_note + user_text
 
     # 11. 组装群聊背景
-    state_note = ""
+    provoked = not turn.back_off and _attitude_delta(turn.feedback) == -1
+    state_note = activation.state_now(provoked=provoked) if history_at_receipt or provoked else ""
     prev = []
     now_ts = time.time()
     if history_at_receipt:
         # 背景条数不看交情（2026-11-16）：谁来问，都看同样的最近几句。以前按亲密度给 2~10 条，
         # 生人那一轮连上一句是谁说的都可能看不到；交情只管怎么说（称呼与分寸）。
-        state_note = activation.state_now()
         # 带图的这条还没回填描述，别拿「[图片]」去比，把背景里别的没读的图也筛掉
         prev = _pick_background(history_at_receipt, None if image_url else user_text,
                                 config.GROUP_BUFFER_SIZE, now_ts)
@@ -4325,6 +4323,14 @@ async def _respond(turn):
 _TOWARD_BOT = {"warm": 1, "neutral": 0, "hostile": -1}
 
 
+def _attitude_delta(feedback):
+    """分诊判这一句的态度；纠正回复、谈别人或对象不明时不当作冒犯。"""
+    delta = _TOWARD_BOT.get(feedback.get("toward_bot"))
+    if delta == -1 and feedback.get("target") in ("bot_response", "another_person", "unclear"):
+        return 0
+    return delta
+
+
 def _settle(turn, outcome):
     """落账：这一轮真说出去了才结算好感和心情。
 
@@ -4338,17 +4344,16 @@ def _settle(turn, outcome):
     # 方向由分诊那一题判（toward_bot，2026-11-16）：以前是回复模型在正文后面自己记账，
     #   拿不到标签再退回一张正负词表。分诊没问这题（没叫它、也不在回它的话）就不记这一票，
     #   最后统一过每日封顶。真正的印象结算仍在压缩里做（它看得到一整天，更准）。
-    delta = _TOWARD_BOT.get(turn.feedback.get("toward_bot"))
+    delta = _attitude_delta(turn.feedback)
+    result = outcome[2]
+    if (delta == -1 and getattr(result, "delivered", False) is True
+            and not getattr(result, "fallback", False) and not turn.back_off):
+        # 桌宠单次表演只用已送达的事件，不记入心情，也不带发言人或正文。
+        runtime.INTERACTIONS.append("provoked", turn.group_id, source_message_id=turn.message.id)
     if config.AFFINITY_ENABLED and delta is not None:
-        # 有效原生反馈在场时，负向情绪不落账：被指出问题、嫌插话时机不对、
-        # 甚至玩笑式粗口都不该扣交情（正向与游戏结算照旧照记）。
-        if delta < 0 and turn.feedback.get("target") in (
-                "bot_response", "another_person", "unclear"):
-            delta = 0
         apply_affinity_delta_capped(turn.group_id, turn.sender_openid, delta, "分诊判方向")
-        # 心情（2026-10-19）：跟着每轮结算漂移——被怼多了它会烦，被捧了会顺气。
-        # 零额外模型调用：方向值是现成的，心情只是它的指数移动平均。
-        if delta:
+        # 善意可以慢慢积成好心情；冒犯只影响当轮语气和该人的关系。
+        if delta > 0:
             activation.note_mood(delta)
 
 

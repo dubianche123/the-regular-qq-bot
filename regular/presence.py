@@ -20,6 +20,7 @@ from regular.panel_runtime import _pid_alive
 EVENT_WINDOW = 600.0      # 只看最近 10 分钟发生的事
 CHATTER_WINDOW = 300.0    # 群里热闹程度：最近 5 分钟收到的消息数
 STATE_WINDOW = 25.0       # 「此刻在干嘛」只看最近这么久，状态停了她就自己回到日常
+PROVOKED_WINDOW = 12.0    # 只演刚回完这一句的短动作，重连不补演旧账
 PERCEPTION_WINDOW = 120.0 # 读图与语音按开始/结束配对；中断的进程不留下永久忙碌状态
 STATUS_MAX_AGE = 120.0
 TAIL_BYTES = 128 * 1024
@@ -122,21 +123,29 @@ def _recent_rows(cfg, now):
 
 def _activity(cfg, now, since):
     events, chatter = [], 0
-    calls = {}
+    calls, replies = {}, {}
     for row in _recent_rows(cfg, now):
         ts = row["ts"]
         incoming = row.get("kind") == "incoming"
         if incoming and ts >= now - CHATTER_WINDOW:
             chatter += 1
+        group = row.get("group")
+        source = row.get("message_id" if incoming else "source_message_id")
+        key = (group, source) if isinstance(group, str) and group and isinstance(source, str) and source else None
+        stamp = round(float(ts), 3)
+        if row.get("kind") == "provoked":
+            if ts > since and ts >= now - PROVOKED_WINDOW:
+                reply = replies.pop(key, None)
+                if reply is not None:
+                    reply["provoked"] = True
+                else:
+                    events.append({"kind": "provoked", "ts": stamp})
+            continue
         signal = _event(row)
         if not signal:
             continue
-        stamp = round(float(ts), 3)
         event = {"kind": signal, "ts": stamp}
-        group = row.get("group")
-        source = row.get("message_id" if incoming else "source_message_id")
-        if isinstance(group, str) and group and isinstance(source, str) and source:
-            key = (group, source)
+        if key is not None:
             if incoming:
                 if key in calls:
                     continue
@@ -146,6 +155,8 @@ def _activity(cfg, now, since):
                 event["call_at"] = calls.get(key)
         if ts > since:
             events.append(event)
+            if key is not None and signal in ("said", "chimed", "voice"):
+                replies[key] = event
     events.sort(key=lambda e: e["ts"])
     return events[-40:], chatter
 

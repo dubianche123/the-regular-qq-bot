@@ -126,6 +126,25 @@ class PresenceTest(unittest.TestCase):
         self.assertEqual([event["kind"] for event in snap["events"]], ["chimed"])
         self.assertIsNone(snap["state"])
 
+    def test_provoked_joins_only_its_delivery_and_expires_without_leaking_ids(self):
+        n = self.now
+        self.rows({"kind": "delivery", "status": "delivered", "ts": n - 10, "source_message_id": SECRET + "-old"},
+                  {"kind": "provoked", "ts": n - 9, "source_message_id": SECRET + "-old"},
+                  {"kind": "delivery", "status": "delivered", "ts": n - 8, "source_message_id": SECRET},
+                  {"kind": "delivery", "status": "delivered", "ts": n - 7, "source_message_id": SECRET,
+                   "group": SECRET + "-other-group"},
+                  {"kind": "provoked", "ts": n - 6, "source_message_id": SECRET},
+                  {"kind": "delivery", "status": "delivered", "ts": n - 5, "source_message_id": SECRET + "-next"})
+        snap = presence.snapshot(self.cfg, since=n - 8.5, now=n)
+        self.assertEqual([(e["kind"], e.get("provoked")) for e in snap["events"]],
+                         [("said", True), ("said", None), ("said", None)])
+        self.assertNotIn(SECRET, json.dumps(snap))
+        self.assertIsNone(snap["state"])
+        snap = presence.snapshot(self.cfg, since=n - 6.5, now=n)
+        self.assertEqual(snap["events"][0], {"kind": "provoked", "ts": round(n - 6, 3)})
+        expired = presence.snapshot(self.cfg, since=n - 8.5, now=n + presence.PROVOKED_WINDOW)
+        self.assertTrue(all(e["kind"] == "said" and "provoked" not in e for e in expired["events"]))
+
     def test_voice_delivery_ends_the_reply_state(self):
         n = self.now
         self.rows({"kind": "decision", "ts": n - 3, "selected": True, "route": "direct"},

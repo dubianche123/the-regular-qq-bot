@@ -85,6 +85,49 @@ def test_touching_an_upset_furniture_state_does_not_remove_the_furniture():
     assert "先不闹" in brain.bubble.text
 
 
+def test_qq_anger_is_a_single_posture_matched_beat_with_no_mood_carryover():
+    for initial, clip in (("idle", "mood_wing_bridle"), ("sit_rest", "mood_tail_flick")):
+        brain = resting(initial)
+        posture = brain.posture()
+        mood = brain.effective_mood
+        if posture == "sit":
+            brain.observe(2, {"bot": "ready", "mood": 0, "state": "reply",
+                              "circadian": "午后有点困"})
+            assert brain.state_source == "panel" and brain.posture() == "sit"
+        brain.observe(3, {"bot": "ready", "mood": 0, "state": None,
+                          "events": [{"kind": "said", "ts": 3, "provoked": True}]})
+        assert brain.clip == clip
+        assert brain.posture() == posture
+        assert brain.step.hold is None and not brain.plan
+        assert brain.effective_mood == mood
+
+        # The plain reply takes priority. No repeated event can restart the gesture during cooldown.
+        brain.observe(4, {"bot": "ready", "mood": 0, "state": None,
+                          "events": [{"kind": "said", "ts": 4}]})
+        assert brain.clip != clip
+        brain.observe(5, {"bot": "ready", "mood": 0,
+                          "events": [{"kind": "provoked", "ts": 5}]})
+        assert brain.clip != clip
+        brain._set_clip(initial, 65, restart=True)
+        brain.observe(66, {"bot": "ready", "mood": 0,
+                           "events": [{"kind": "provoked", "ts": 66}]})
+        assert brain.clip == clip
+
+
+def test_qq_anger_cue_leaves_sleep_local_chat_and_furniture_alone():
+    event = {"kind": "provoked", "ts": 10}
+    for clip in ("sleep", "scene_sofa_lounge", "scene_chair_rest"):
+        brain = resting(clip)
+        brain.observe(10, {"bot": "ready", "mood": 0, "events": [event]})
+        assert brain.clip == clip
+
+    brain = resting("sit_rest")
+    brain.chat_sent(8)
+    ongoing = brain.clip
+    brain.observe(10, {"bot": "ready", "mood": 0, "events": [event]})
+    assert brain.chat_pending and brain.clip == ongoing
+
+
 def test_chat_during_entry_finishes_sitting_before_holding_the_state():
     brain = resting("idle")
     brain._queue(Step("scene_sofa_entry"), Step("scene_sofa_settle"),

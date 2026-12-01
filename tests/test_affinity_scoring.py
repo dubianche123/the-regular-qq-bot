@@ -13,6 +13,7 @@
 import sys
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, "..")
 import runtime
@@ -106,9 +107,39 @@ class DailyCapTest(unittest.TestCase):
     def test_insult_still_costs_affinity(self):
         self.assertEqual(self._settle("hostile"), -1)
 
+    def test_only_warmth_carries_into_global_mood(self):
+        with patch.object(bot.activation, "note_mood") as note_mood:
+            for _ in range(config.AFFINITY_DAILY_LOSS_CAP + 1):
+                self._settle("hostile")
+            note_mood.assert_not_called()
+            self._settle("warm")
+            note_mood.assert_called_once_with(1)
+
     def test_hostility_inside_feedback_on_its_reply_costs_nothing(self):
         """被指出问题、嫌插话时机不对：那是反馈，不扣交情。"""
         self.assertEqual(self._settle("hostile", target="bot_response"), 0)
+
+    def test_only_delivered_reaction_to_direct_hostility_signals_the_pet(self):
+        turn = SimpleNamespace(group_id=GROUP, sender_openid=OID, back_off=False,
+                               message=SimpleNamespace(id="m-pet"),
+                               feedback={"toward_bot": "hostile", "target": "direct"})
+        delivered = bot.DeliveryResult("delivered", "正文")
+        with patch.object(runtime.INTERACTIONS, "append") as append, \
+             patch.object(bot.activation, "note_mood") as note_mood:
+            for result in (None, bot.DeliveryResult("queued", "正文"),
+                           bot.DeliveryResult("failed", "正文"),
+                           bot.DeliveryResult("delivered", "兜底", fallback=True)):
+                bot._settle(turn, ("正文", None, result))
+            turn.back_off = True
+            bot._settle(turn, ("正文", None, delivered))
+            turn.back_off = False
+            turn.feedback["target"] = "bot_response"
+            bot._settle(turn, ("正文", None, delivered))
+            append.assert_not_called()
+            turn.feedback["target"] = "direct"
+            bot._settle(turn, ("正文", None, delivered))
+            append.assert_called_once_with("provoked", GROUP, source_message_id="m-pet")
+            note_mood.assert_not_called()
 
     def test_digest_settlement_respects_the_cap_too(self):
         """压缩结算一次能到 ±6，它要是绕过封顶，封顶就形同虚设。"""

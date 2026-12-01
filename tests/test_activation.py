@@ -81,9 +81,14 @@ class StateLineTest(unittest.TestCase):
         """早上只留插嘴意愿打折；「你刚醒没多久」被它念成了躲问题的借口。"""
         self.assertEqual(activation.state_line("刚睡醒", 0.0), "")
 
-    def test_bad_mood_is_visible(self):
-        line = activation.state_line("", -0.5)
-        self.assertIn("烦", line)
+    def test_legacy_negative_mood_does_not_color_group_replies(self):
+        self.assertEqual(activation.state_line("", -0.95), "")
+
+    def test_current_provocation_sets_tone_even_from_a_good_mood(self):
+        line = activation.state_line("", 0.8, provoked=True)
+        self.assertIn("这句冒犯是冲你来的", line)
+        self.assertNotIn("心情不错", line)
+        self.assertIn("心情不错", activation.state_line("", 0.8))
 
     def test_nothing_to_say_is_empty(self):
         self.assertEqual(activation.state_line("", 0.0), "")

@@ -4,8 +4,8 @@
 
 - 作息/生物钟：消息自带时间戳。凌晨的消息是「把人吵醒」—— 真回了也带着起床气；
   这不是一个定时器，是看消息几点发的。
-- 心情：小王自己的情绪，全局一个值（-1 烦 → +1 顺）。事件驱动：每轮好感那一票
-  （分诊判的方向，现成的，零额外调用）喂一笔；读取时按半衰期自然回中。落 state.json（mood 键），重启不丢。
+- 心情：收到善意时暖一笔，读取时按半衰期自然回中。落 state.json（mood 键），重启不丢。
+  直接冒犯只影响它面对当前这句话的语气。旧存档里的负心情仍可让桌宠自然恢复。
 
 亲密度 2026-11-16 起不再进这里：它以前决定能看到几条背景、乘在插嘴意愿上，现在只管怎么说
 （relations.build_relation_note）。对外入口：state_now() → 状态自述；主动开口另有 proactive_ok。
@@ -39,7 +39,7 @@ def circadian(hour=None):
 
 
 # ── 心情 ──
-_MOOD_HALFLIFE = 6 * 3600.0     # 6 小时半衰期：早上被惹的烦，晚上该消得差不多了
+_MOOD_HALFLIFE = 6 * 3600.0
 _MOOD_MAX = 1.0
 _mood_state = {"v": 0.0, "ts": 0.0}
 
@@ -92,22 +92,6 @@ def mood_from_state(raw, now=None):
     return v * (0.5 ** (max(0.0, now - ts) / _MOOD_HALFLIFE))
 
 
-# 烦透了的那条线。以前心情压在这下面半小时，整群会自动切进「发疯模式」（换一套人设、
-# 发一段固定的进场词，回升了再发一段退场词）；2026-11-01 模式全删了，发疯只剩这一句状态，
-# 每轮跟着心情走 —— 不用切换，也就不会卡在一个状态里。
-_FED_UP = -0.7
-
-
-def _mood_word(v):
-    if v >= 0.3:
-        return "心情不错"
-    if v <= _FED_UP:
-        return "烦透了"
-    if v <= -0.3:
-        return "有点烦"
-    return ""
-
-
 # 以前这里还有两样跟着亲密度走的东西，2026-11-16 撤了：
 # · 插嘴意愿乘数（作息 × 心情）：11-02 起接不接由小王自己定，这个数算出来没人用。
 # · 背景条数（生人 2 条到本命 10 条）：看懂群里在聊什么跟熟不熟无关，交情只管怎么说
@@ -115,7 +99,7 @@ def _mood_word(v):
 
 
 # ── 总装 ──
-def state_line(label, mood_v):
+def state_line(label, mood_v, *, provoked=False):
     """把作息 + 心情渲染成一段注入提示词的状态自述。没什么可说时返回空串。"""
     bits = []
     # 只写「话该怎么说」，不写「你刚醒」这种它能念出来的情节（2026-11-03）：luna 照着状态自述
@@ -125,13 +109,10 @@ def state_line(label, mood_v):
         bits.append("夜很深了：回复要短，带点不耐烦的困，别展开任何话题")
     elif label == "熬到半夜":
         bits.append("夜深了，你有点撑不住了：回复更短更含糊，别开新话题")
-    mw = _mood_word(mood_v)
-    if mw == "烦透了":
-        bits.append("你今天烦透了：说话冲、带火气，可以发几句牢骚、小小发个疯，"
-                    "但火冲着事不冲着人，别迁怒眼前这位")
-    elif mw == "有点烦":
-        bits.append("你今天有点烦：更懒得接话，别人起哄你懒得陪")
-    elif mw == "心情不错":
+    if provoked:
+        bits.append("这句冒犯是冲你来的。照你平时的口气，接住原话顶一句就够了。"
+                    "对方有正事就照常答")
+    elif mood_v >= 0.3:
         bits.append("你今天心情不错：更愿意接梗闲聊两句")
     if not bits:
         return ""
@@ -139,11 +120,11 @@ def state_line(label, mood_v):
             + "。（这是你的真实体感，只管你说话的劲头；别念出来，也别拿它当不回答的理由）")
 
 
-def state_now(hour=None, now=None):
+def state_now(hour=None, now=None, *, provoked=False):
     """这一刻的状态自述（作息 + 心情），注入提示词用；没什么可说时为空串。"""
     now = time.time() if now is None else now
     _, label = circadian(hour)
-    return state_line(label, current_mood(now))
+    return state_line(label, current_mood(now), provoked=provoked)
 
 
 # ── 主动性 ──
@@ -153,7 +134,7 @@ _PROACTIVE_QUIET_MIN = 10 * 60.0     # 群静默 10 分钟以上（还热着轮�
 _PROACTIVE_QUIET_MAX = 6 * 3600.0    # 但凉透超过 6 小时也不硬聊（没人接）
 
 
-def proactive_ok(mood_v, hour, now, last_proactive_ts, last_msg_ts):
+def proactive_ok(hour, now, last_proactive_ts, last_msg_ts):
     """主动开口的闸门：纯计算。返回 (ok, 原因)。"""
     if now - (last_proactive_ts or 0) < _PROACTIVE_MIN_GAP:
         return False, "距上次主动发言不够 4 小时"
@@ -164,6 +145,4 @@ def proactive_ok(mood_v, hour, now, last_proactive_ts, last_msg_ts):
         return False, "群还热着，轮不到我插话"
     if quiet > _PROACTIVE_QUIET_MAX:
         return False, "群凉透了，开口也没人接"
-    if mood_v <= -0.3:
-        return False, "心情不好，不想开口"
     return True, ""

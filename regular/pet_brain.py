@@ -337,9 +337,10 @@ OWNER_SIT = 3000.0        # 连续坐这么久提醒一次（50 分钟）
 OWNER_LATE = 3600.0       # 深夜还在：最多每隔这么久说一次
 OWNER_LATE_AFTER = 600.0  # 深夜刚坐下不催，坐稳了再说
 NOTICE_EVERY = 2.0        # 她自己「留意到点什么」的检查间隔；只在闲着时才演
-# 心情外显：和提示词里「心情不错 / 有点烦」同一条线（activation._mood_word）。
+# 桌宠外显用叠加了本机照顾、饥饿和惊吓的心情；群聊按当轮态度决定怎么回。
 MOOD_BAND = 0.3
 MOOD_SHIFT_GAP = 600.0    # 同一个方向的心情转变，十分钟内只演一次
+PROVOKED_GAP = 60.0      # 群里的冒犯只演一次，频繁追骂不会反复打断桌宠
 # 群里气氛：五分钟消息数从冷清一下子变热闹。
 CHATTER_CALM, CHATTER_LIVELY = 2, 8
 CHATTER_SURGE_WITHIN = 180.0
@@ -703,6 +704,7 @@ class PetBrain:
         self._pause_look_at = now - PAUSE_LOOK_GAP
         self._ambient_line_at = now - AMBIENT_LINE_GAP
         self._mood_said = {1: now - MOOD_SHIFT_GAP, -1: now - MOOD_SHIFT_GAP}
+        self._provoked_at = now - PROVOKED_GAP
         self._mood_mark_at = now
         self._calm_at = float("-inf")            # 群里上一次冷清是什么时候
         self._lively_at = now - CHATTER_SURGE_GAP
@@ -4041,7 +4043,9 @@ class PetBrain:
             if not sleepy_group:
                 self.set_state(state, now)
         elif "state" in data and state is None and self.state_source == "panel":
-            self.clear_state(now, source="panel")
+            reacting = any(isinstance(event, dict) and event.get("provoked") is True
+                           and not self.has_seen(event) for event in events)
+            self.clear_state(now, source="panel", keep_pose=reacting)
         local_active = self.state_source == "local" and now < self.state_until
         if old.known and old.bot == "ready" and new.bot == "offline" and not local_active:
             self.clear_state(now)
@@ -4138,23 +4142,38 @@ class PetBrain:
             self._queue(Step("idle", 1), now=now, interrupt=True)
         return True
 
-    def clear_state(self, now, *, source=None):
-        """状态结束：立刻回到日常，不要等一个假装还在忙的长超时。"""
+    def clear_state(self, now, *, source=None, keep_pose=False):
+        """状态结束时回到日常；紧接这条回复的动作可以接住当前姿势。"""
         if source is not None and self.state_source != source:
             return
         had_state = self.state_name is not None
         was_active = self.step is not None and self.step.hold == "state"
         self.state_clip, self.state_name, self.state_until = None, None, 0.0
         self.state_source = None
-        if was_active and self.mode == "ground":
+        if was_active and self.mode == "ground" and not keep_pose:
             rest = self.current_rest()
             self._queue(Step(rest["stay"], 30) if rest and rest["exit"] else Step("idle", 1),
                         now=now, interrupt=True)
         elif had_state and self.mode in ("fly", "bottom"):
             self._queue(Step("idle", 1), now=now, interrupt=True)
 
+    def _play_provoked(self, now):
+        if (not self.motion or now - self._provoked_at < PROVOKED_GAP or not self._at_ease(now)
+                or self.clip in ASLEEP or self.clip in WAKING or self._furniture_exit()
+                or self._press is not None or now - self.last_interaction < 2):
+            return False
+        clip = {"stand": "mood_wing_bridle", "sit": "mood_tail_flick"}.get(self.posture())
+        if not self._has(clip):
+            return False
+        self._provoked_at = self.last_agent_event = now
+        self._queue_manual([Step(clip)], now)
+        return True
+
     def _agent_event(self, now, event):
         kind = event.get("kind")
+        if kind == "provoked":
+            self._play_provoked(now)
+            return
         if kind == "state":
             # 一次性的状态动作（交给 Agent、体检、没配好）：演一下就自己收。
             name = event.get("state")
@@ -4249,7 +4268,9 @@ class PetBrain:
             pass              # the "好，我画画看" before the picture: keep drawing
         elif kind in ("said", "chimed", "proactive", "drew", "voice"):
             self.agent_busy_until = 0.0
-            if kind == "drew" and finished == "drawing":
+            if event.get("provoked") is True and self._play_provoked(now):
+                pass          # 同一条回复已由收翼／甩尾演完，保留正常送达的状态提示。
+            elif kind == "drew" and finished == "drawing":
                 if self._has("spell_reveal"):
                     # 画布转过来给你看，举高，抱在怀里眨眼。
                     self._queue(Step("paint_reveal"), Step("idle", 1.5), now=now, interrupt=True)

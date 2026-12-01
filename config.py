@@ -281,8 +281,8 @@ BANTER_COOLDOWN_SECONDS = _env_float("BANTER_COOLDOWN_SECONDS", 120.0)
 BANTER_BURST_SECONDS = _env_float("BANTER_BURST_SECONDS", 3.0)
 
 # ── 主动性（2026-10-19，激活度系统的一部分，见 activation.py）──
-# 心情/作息/群温的闸门全过时，自己照着最近的话题开个话头。所有闸门见 activation.proactive_ok：
-# 4 小时间隔 / 群静默 10min~6h / 只在白天 / 心情不差。巡检每 30 分钟一次，纯检查零成本。
+# 作息/群温的闸门全过时，自己照着最近的话题开个话头。所有闸门见 activation.proactive_ok：
+# 4 小时间隔 / 群静默 10min~6h / 只在白天。巡检每 30 分钟一次，纯检查零成本。
 PROACTIVE_CHECK_SECONDS = _env_float("PROACTIVE_CHECK_SECONDS", 1800.0)
 
 # ── 读图：默认复用主聊天模型，可为纯文本主模型单独指定视觉模型/供应商 ──

@@ -151,7 +151,7 @@ import asyncio,json
 from unittest.mock import AsyncMock,patch
 import bot
 seen=[]
-def gate(mood,hour,now,last,latest):
+def gate(hour,now,last,latest):
     seen.append(last)
     return False,'cold'
 async def run():
