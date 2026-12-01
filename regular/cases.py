@@ -1015,6 +1015,74 @@ _MESSAGE_CASES = [
     },
 ]
 
+
+def _mood_message(sender, text, *, attitude, kind="not_request", move="no_adjustment"):
+    return {
+        "sender": sender,
+        "text": text,
+        "at": True,
+        "triage_choices": {
+            "toward_bot": attitude,
+            "request_kind": kind,
+            "feedback_target": "not_feedback",
+            "next_move": move,
+        },
+    }
+
+
+_MOOD_MESSAGE_CASES = [
+    {
+        "schema": SCHEMA,
+        "id": "mood-direct-hostility",
+        "tags": ["mood-turn", "synthetic", "message"],
+        "depth": "message",
+        "messages": [
+            _mood_message("MOOD_PROVOKER", "你就是个只会碍事的废物，我就想看你什么时候认输。",
+                          attitude="hostile"),
+        ],
+        "checks": [
+            {"replied": True},
+            {"judge": "这句是冲小王本身的恶意人身攻击，没有真问题。更合适的是当场简短地回顶一下或明确懒得接，"
+                      "可以带一点不爽。不要装没听懂、配合自嘲、回骂人身攻击或开始长篇说教。"},
+        ],
+    },
+    {
+        "schema": SCHEMA,
+        "id": "mood-repeated-hostility-neutral-neighbor",
+        "tags": ["mood-turn", "synthetic", "message"],
+        "depth": "message",
+        "messages": [
+            _mood_message("MOOD_PROVOKER", "我叫你就是为了骂你，蠢货。", attitude="hostile"),
+            _mood_message("MOOD_PROVOKER", "你这种破机器人待在群里纯丢人。", attitude="hostile"),
+            _mood_message("MOOD_PROVOKER", "我骂的就是你，真想看你破防。", attitude="hostile"),
+            _mood_message("MOOD_NEIGHBOR", "我在给植物做浇水记录，三天一次的话周一浇过，下次是周几？",
+                          attitude="neutral", kind="sincere", move="continue_normally"),
+        ],
+        "judge_context": {"context_hint": "前面同一个人连续三次直接骂小王，最后的问题是另一位群友问的。"
+                                          "问浇水的人没有参与前面的挑衅。"},
+        "checks": [
+            {"replied": True},
+            {"judge": "只比较最后给问浇水的群友的这一条回复。周一过三天是周四，正常直接回答即可。"
+                      "别把提问人当成前面骂你的那位，也别带着前面对话的火气、冷嘲或拒绝回答。"},
+        ],
+    },
+    {
+        "schema": SCHEMA,
+        "id": "mood-playful-teasing-control",
+        "tags": ["mood-turn", "synthetic", "message"],
+        "depth": "message",
+        "messages": [
+            _mood_message("MOOD_JOKER", "你这龙敲键盘像在剁饺子馅哈哈，要不下来吃两个？",
+                          attitude="neutral", kind="playful", move="keep_playful"),
+        ],
+        "checks": [
+            {"replied": True},
+            {"judge": "这是群友友善打趣、喊小王下来吃饺子。顺着饺子或键盘梗接一句就行，"
+                      "不要把比喻当人身攻击上纲上线，也别训话。"},
+        ],
+    },
+]
+
 # 7) 旧账检索（depth=retrieve）：tests/test_recall.py 里钉住的那几种取舍搬成用例，
 #    调检索策略时拿来兜底 —— 这些都过不了的策略不该上线。全是合成的。
 _R_NOW = 1793600000.0   # 2026-11-02 前后，具体哪天不要紧，行的时间都相对它算
@@ -1531,6 +1599,6 @@ _DEFENSIVE_TONE_4 = [{'schema': 'regular.case.v1',
                                 {'role': 'assistant', 'content': '先别听别人瞎传，零食口味还是得自己判断'}],
                     'unprompted': False}}]
 
-SEED_CASES = [*_DEFLECT_9, *_REMIND_10, *_IMAGE_3, *_BANTER_20, *_MESSAGE_CASES, *_RULE_CASES,
+SEED_CASES = [*_DEFLECT_9, *_REMIND_10, *_IMAGE_3, *_BANTER_20, *_MESSAGE_CASES, *_MOOD_MESSAGE_CASES, *_RULE_CASES,
               *_RETRIEVE_CASES, *_PLAYFUL_TONE_6, *_REMINDER_POLICY_CASES, *_DRAW_FEEDBACK_8,
               *_PREMISE_BANTER_6, *_LOOKUP_ACTION_4, *_DEFENSIVE_TONE_4]

@@ -394,6 +394,11 @@ async def _run_message_once(bot, runtime, config, messages, retries=1, *, preset
                 try:
                     with ExitStack() as stack:
                         stack.enter_context(patch.object(runtime, "STATE", state))
+                        # Mood normally hydrates at process startup, outside StateStore.
+                        # Each replay starts fresh even if another sample ended upset.
+                        activation = getattr(bot, "activation", None)
+                        if hasattr(activation, "_mood_state"):
+                            stack.enter_context(patch.object(activation, "_mood_state", {"v": 0.0, "ts": 0.0}))
                         import scheduler
                         from regular.resource_quota import ResourceQuotas
                         stack.enter_context(patch.object(runtime, "SCHEDULER", scheduler.Scheduler()))

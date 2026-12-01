@@ -34,7 +34,7 @@ from regular import rules as rules_mod
 
 class CasesAndChecksTest(unittest.TestCase):
     def test_seed_cases_cover_all_documented_batches(self):
-        self.assertEqual(len(cases_mod.SEED_CASES), 102)
+        self.assertEqual(len(cases_mod.SEED_CASES), 105)
         for case in cases_mod.SEED_CASES:
             cases_mod.validate_case(case)
         deflect = [c for c in cases_mod.SEED_CASES if "deflect" in c.get("tags", ())]
@@ -48,7 +48,7 @@ class CasesAndChecksTest(unittest.TestCase):
         self.assertEqual(len(remind), 10)
         self.assertEqual(len(image), 3)
         self.assertEqual(len(banter), 20)
-        self.assertEqual(len(msg_depth), 1)
+        self.assertEqual(len(msg_depth), 4)
         self.assertEqual(len(retrieve_depth), 8)
         self.assertEqual(len(playful), 6)
         # 账本上每条规则都至少挂上一条种子用例，拿掉它重跑才有东西可比
@@ -209,6 +209,25 @@ class RuleLedgerTest(unittest.TestCase):
 
 
 class ArchiveAndMessageReplayTest(unittest.IsolatedAsyncioTestCase):
+    async def test_message_replay_mood_starts_fresh_for_every_draw(self):
+        case = next(c for c in cases_mod.SEED_CASES
+                    if c["id"] == "mood-direct-hostility")
+        seen = []
+
+        async def fake_model(messages, max_tokens, **kw):
+            seen.append(bot.activation.current_mood())
+            bot.activation.note_mood(1)
+            return "这话我不接。"
+
+        original = {"v": -0.9, "ts": time.time()}
+        with patch.object(bot.activation, "_mood_state", original), \
+                patch.object(bot, "call_model", fake_model):
+            result = await replay_worker.replay_item(case, n=2, bot=bot, runtime=runtime, config=config)
+            self.assertIs(bot.activation._mood_state, original)
+            self.assertEqual(original["v"], -0.9)
+        self.assertEqual(result["errors"], 0)
+        self.assertEqual(seen, [0.0, 0.0])
+
     async def test_archive_records_raw_at_and_quote_indices_and_replays(self):
         with tempfile.TemporaryDirectory() as tmp:
             arch = archive_mod.MessageArchive(tmp, keep_days=0)
