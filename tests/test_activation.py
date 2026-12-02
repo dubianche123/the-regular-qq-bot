@@ -120,5 +120,13 @@ class StateNowTest(unittest.TestCase):
         self.assertFalse(hasattr(activation, "profile"))
 
 
+class ProactiveMoodTest(unittest.TestCase):
+
+    def test_offers_to_start_a_topic_again_when_mood_recovers(self):
+        args = (15, 18000, 0, 17400)
+        self.assertFalse(activation.proactive_ok(*args, mood_v=-0.3)[0])
+        self.assertTrue(activation.proactive_ok(*args, mood_v=-0.29)[0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

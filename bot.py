@@ -986,7 +986,7 @@ async def get_ai_reply(session_id, user_text, is_owner=False,
             # 它只带称呼/泛称信息，游戏部分由调用方构造时决定写不写。
             bits.append(relation_note)
         if attitude_note and not back_off and not feedback_note:
-            # 按人限定的本轮态度/余气指引：排在【称呼与分寸】之后，冒犯时不被熟人「认怂/护短」压掉。
+            # 按人限定的本轮态度指引跟在称呼之后。
             bits.append(attitude_note)
         if reply_context:
             # 上一条实际送达的机器人发言：只作语境，不压制其他有效材料。
@@ -2646,8 +2646,8 @@ async def digest_loop():
 
 
 # ── 主动性（2026-10-19，麦麦/Agent Mind 式轻量版）──
-# 作息、群温合适时自己开个话头。话头取自最近的群聊背景。
-# 所有闸门在 activation.proactive_ok（4 小时间隔 / 群静默 10min~6h / 白天）。
+# 作息、群温和心情合适时自己开个话头。话头取自最近的群聊背景。
+# 所有闸门在 activation.proactive_ok（4 小时间隔 / 群静默 10min~6h / 白天 / 心情不差）。
 _last_proactive = {}
 
 
@@ -2668,7 +2668,7 @@ async def proactive_loop():
             last_msg_ts = max(float(x.get("time") or 0) for x in buf)
             slot = (runtime.STATE.data.get("groups") or {}).get(gid) or {}
             last_proactive = max(_last_proactive.get(gid, 0), float(slot.get("last_proactive") or 0))
-            ok, why = activation.proactive_ok(hour, now, last_proactive, last_msg_ts)
+            ok, why = activation.proactive_ok(hour, now, last_proactive, last_msg_ts, mood_v=mood_v)
             if not ok:
                 continue
             fresh = [b for b in buf if now - float(b.get("time") or 0)
@@ -3845,6 +3845,9 @@ async def _triage(turn):
     feedback_result = {}
     if not is_control_command(user_input) and search_query is None:
         feedback_result = await _assess(turn)
+        if feedback_result.get("action") == "keep_playful" and _attitude_delta(feedback_result) == -1:
+            # 对机器人的明确冒犯不能被记成它插话时机合适；原始 suggested_move 仍保留供回查。
+            feedback_result = {**feedback_result, "action": "no_adjustment"}
         if feedback_result.get("target") is not None:
             # 只有解析出有效反馈才落账；内部 ID 只进本地日志。
             runtime.INTERACTIONS.append(
@@ -4177,14 +4180,15 @@ def _plan_notes(turn):
     # 时连名字都叫不出来）；分寸与相处风格只在好感开着时写。
     target_record = runtime.RELATIONS.get(group_id, sender_openid,
                                           create=config.AFFINITY_ENABLED)
+    delta = _attitude_delta(feedback_result)
+    attitude_note = ("" if turn.back_off or turn.feedback_note else
+                     relations.build_attitude_note(
+                         target_record, delta, mood_v=activation.current_mood()))
     relation_note = relations.build_relation_note(
         target_record, sender_openid,
         other_names=_other_names(group_id, sender_openid),
-        include_game=config.AFFINITY_ENABLED)
-    attitude_note = ("" if turn.back_off or turn.feedback_note else
-                     relations.build_attitude_note(
-                         target_record, _attitude_delta(feedback_result),
-                         mood_v=activation.current_mood()))
+        include_game=config.AFFINITY_ENABLED,
+        include_style=not attitude_note or delta == 1)
 
     # 群聊长期记忆注入：**每日层只留共享的群表达参考**（口头禅/语气词）。
     # 个人材料不再进这层 —— 它随说话人与话题变化，属于本轮动态层（见下方
@@ -4280,7 +4284,8 @@ async def _plan(turn):
         # 只改这一轮怎么回（reply_kwargs）：前面的材料和读图照旧按「没叫它」办过了。
         unprompted = False
 
-    provoked = not turn.back_off and _attitude_delta(feedback_result) == -1
+    delta = _attitude_delta(feedback_result)
+    avoid_playful = delta == -1 or (delta != 1 and bool(notes["attitude_note"]))
     turn.reply_kwargs = dict(
         notes, owner_hint_group=group_id, is_owner=turn.is_owner,
         context_hint=turn.context_hint, unprompted=unprompted,
@@ -4289,7 +4294,7 @@ async def _plan(turn):
         feedback_note=turn.feedback_note, reply_context=turn.reply_context,
         sincere_request=bool(feedback_result.get("sincere_request")),
         playful_request=bool(feedback_result.get("playful_request")
-                             and not provoked
+                             and not avoid_playful
                              and not feedback_result.get("sincere_request") and not turn.lookup
                              and not turn.search_note),
         resource_note=turn.resource_note,
@@ -4337,9 +4342,13 @@ _TOWARD_BOT = {"warm": 1, "neutral": 0, "hostile": -1}
 
 
 def _attitude_delta(feedback):
-    """分诊判这一句的态度；纠正回复、谈别人或对象不明时不当作冒犯。"""
+    """读取对机器人的态度；明确纠错和收敛优先于冒犯。"""
     delta = _TOWARD_BOT.get(feedback.get("toward_bot"))
-    if delta == -1 and feedback.get("target") in ("bot_response", "another_person", "unclear"):
+    if delta != -1:
+        return delta
+    # 反馈对象描述的是当前句在回应谁的发言；回复别人时仍可能另有一句直接冲着机器人。
+    if (feedback.get("target") == "bot_response"
+            and feedback.get("action") in ("back_off", "repair_briefly")):
         return 0
     return delta
 
@@ -4360,8 +4369,10 @@ def _settle(turn, outcome):
     delta = _attitude_delta(turn.feedback)
     result = outcome[2]
     back_off = getattr(turn, "back_off", False)
+    if back_off and delta == -1:
+        delta = 0
     delivered_real = (getattr(result, "delivered", False) is True
-                      and not getattr(result, "fallback", False) and not back_off)
+                      and not getattr(result, "fallback", False))
     if delta == -1 and delivered_real:
         # 桌宠单次即时表演只用已送达的事件，不带发言人或正文。
         runtime.INTERACTIONS.append("provoked", turn.group_id, source_message_id=turn.message.id)
@@ -4374,11 +4385,10 @@ def _settle(turn, outcome):
             runtime.RELATIONS.remember_attitude(turn.group_id, turn.sender_openid, "warm", now=now)
             activation.note_mood(delta, now=now)
             runtime.STATE.mark_dirty()
-        elif confirmed and delta < 0 and not back_off:
+        elif confirmed and delta < 0:
             now = time.time()
             runtime.RELATIONS.remember_attitude(turn.group_id, turn.sender_openid, "hostile", now=now)
-            # 同一人 2 小时内最多扣一次全局心情：桌宠与对惹事者的余气都能体现，
-            # 也不会因为同一个人连骂就一直压在低档。
+            # 全局扣减按人冷却；该发言人的近期记忆照常更新。
             if runtime.RELATIONS.consume_mood_penalty(turn.group_id, turn.sender_openid, now=now):
                 activation.note_mood(delta, now=now)
             runtime.STATE.mark_dirty()

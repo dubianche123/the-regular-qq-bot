@@ -19,6 +19,7 @@ import naming
 import runtime
 import storage
 from regular import decisions
+from test_triage import body_for
 
 G = "GID_TURN_STAGES"
 A = "USER_TURN_A"
@@ -207,7 +208,7 @@ class GroupTurnStagesTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(first.reply_kwargs["playful_request"])
             self.assertNotIn("心情不错", first.reply_kwargs["state_note"])
             self.assertIn("这轮态度", first.reply_kwargs["attitude_note"])
-            self.assertIn("别按平时那样认怂", first.reply_kwargs["attitude_note"])
+            self.assertNotIn("说话的分寸", first.reply_kwargs["relation_note"])
             outcome = await bot._respond(first)
             prompts = self.model.await_args.args[0]
             self.assertNotIn("这轮态度", str(prompts[0]))
@@ -218,12 +219,14 @@ class GroupTurnStagesTest(unittest.IsolatedAsyncioTestCase):
             bot._settle(first, outcome)
 
             # 同一位惹事者紧接着发中性话：仍有余气，不切回“心情不错”
-            call_decision.return_value = {
-                "answers": [{"name": "toward_bot", "type": "choice", "choice": "neutral"}]}
+            call_decision.side_effect = lambda text, questions: body_for(
+                questions, toward_bot="neutral", request_kind="playful")
             followup, planned = await self._through_plan(_message("对了刚才那局咋看？", sender=A), is_at=True)
             self.assertTrue(planned)
             self.assertIn("余气", followup.reply_kwargs["attitude_note"])
             self.assertNotIn("心情不错", followup.reply_kwargs["state_note"])
+            self.assertNotIn("说话的分寸", followup.reply_kwargs["relation_note"])
+            self.assertFalse(followup.reply_kwargs["playful_request"])
 
             # 无辜群友提问：完全不受全局负心情或前一位惹事者影响
             with patch.dict(bot.activation._mood_state, {"v": -0.6, "ts": time.time()}):
@@ -232,7 +235,94 @@ class GroupTurnStagesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(planned)
                 self.assertEqual(other.reply_kwargs["attitude_note"], "")
                 self.assertNotIn("冒犯", other.reply_kwargs["state_note"])
-                self.assertNotIn("烦", other.reply_kwargs["state_note"])
+                self.assertNotIn("今天有点烦", other.reply_kwargs["state_note"])
+                self.assertNotIn("今天烦透了", other.reply_kwargs["state_note"])
+
+    async def test_hostile_reply_to_the_bot_overrides_playful_at_the_group_entry(self):
+        entry = SimpleNamespace(robot=ROBOT)
+        call_decision = decisions.providers.call_decision
+        runtime.RELATIONS.get(G, A).update(
+            score=90, interactions=20, last_seen=time.time(), nick="阿岚")
+        call_decision.side_effect = lambda text, questions: body_for(
+            questions, toward_bot="neutral", request_kind="sincere", reminder_request="none")
+        await bot.GroupBot.handle_group_msg(entry, _message("三乘四是多少？"), is_at=True)
+        prior = runtime.FEEDBACK.reply_snapshot(G)
+        self.assertIsNotNone(prior)
+        self.assertIn("笑着认怂或自嘲", self.model.await_args.args[0][-1]["content"])
+        runtime.FEEDBACK.remember(G, A, prior["text"], route="banter", outgoing_id=prior["outgoing_id"])
+
+        call_decision.reset_mock()
+        call_decision.side_effect = lambda text, questions: body_for(
+            questions, toward_bot="hostile", request_kind="playful",
+            feedback_target="bot_response", next_move="keep_playful", reminder_request="none")
+        last = _message("你这答得蠢，写篇承认自己没脑子的检讨吧。")
+        with patch.dict(bot.activation._mood_state, {"v": 0.0, "ts": time.time()}), \
+                patch.object(runtime.INTERACTIONS, "append", wraps=runtime.INTERACTIONS.append) as append, \
+                patch.object(config, "RECEPTIVE_ENABLED", True), \
+                patch.object(runtime.RECEPTIVE, "record", wraps=runtime.RECEPTIVE.record) as record:
+            await bot.GroupBot.handle_group_msg(entry, last, is_at=True)
+            append.assert_any_call("provoked", G, source_message_id=last.id)
+            record.assert_called_once_with(G, A, "no_adjustment", route="banter")
+        call_decision.assert_awaited_once()
+        tail = self.model.await_args.args[0][-1]["content"]
+        self.assertIn("【这轮态度】", tail)
+        self.assertIn("当前称呼：阿岚", tail)
+        self.assertNotIn("跟 TA 说话的分寸", tail)
+        self.assertNotIn("笑着认怂或自嘲", tail)
+        self.assertNotIn("【本轮语气线索】", tail)
+        self.assertNotIn("【眼前的互动反馈】", tail)
+
+    async def test_hostile_reply_can_still_answer_a_sincere_question(self):
+        entry = SimpleNamespace(robot=ROBOT)
+        call_decision = decisions.providers.call_decision
+        call_decision.side_effect = lambda text, questions: body_for(
+            questions, toward_bot="neutral", request_kind="sincere", reminder_request="none")
+        await bot.GroupBot.handle_group_msg(entry, _message("三乘四是多少？"), is_at=True)
+        self.assertIsNotNone(runtime.FEEDBACK.reply_snapshot(G))
+
+        call_decision.side_effect = lambda text, questions: body_for(
+            questions, toward_bot="hostile", request_kind="sincere",
+            feedback_target="bot_response", next_move="continue_normally", reminder_request="none")
+        with patch.dict(bot.activation._mood_state, {"v": 0.0, "ts": time.time()}):
+            await bot.GroupBot.handle_group_msg(
+                entry, _message("刚才答得跟傻子似的。再问一句，十三的平方是多少？"), is_at=True)
+        tail = self.model.await_args.args[0][-1]["content"]
+        self.assertLess(tail.index("【这轮态度】"), tail.index("【本轮请求类型】"))
+        self.assertNotIn("【本轮语气线索】", tail)
+
+    async def test_hostile_clause_is_independent_of_feedback_target_at_the_group_entry(self):
+        entry = SimpleNamespace(robot=ROBOT)
+        call_decision = decisions.providers.call_decision
+        call_decision.side_effect = lambda text, questions: body_for(
+            questions, toward_bot="neutral", request_kind="sincere", reminder_request="none")
+        await bot.GroupBot.handle_group_msg(entry, _message("墙面用深蓝还是浅灰？"), is_at=True)
+        self.assertIsNotNone(runtime.FEEDBACK.reply_snapshot(G))
+
+        for speaker, target, text in (
+                (A, "another_person", "阿岚说的深蓝我同意。小王，我骂的就是你这个废物。"),
+                (B, "unclear", "前面那部分就算了。你这破机器人只会添乱，我就是来骂你的。")):
+            with self.subTest(target=target):
+                call_decision.reset_mock()
+                call_decision.side_effect = lambda payload, questions: body_for(
+                    questions, toward_bot="hostile", request_kind="playful", feedback_target=target,
+                    next_move="keep_playful", reminder_request="none")
+                message = _message(text, sender=speaker)
+                with patch.dict(bot.activation._mood_state, {"v": 0.0, "ts": time.time()}), \
+                        patch.object(runtime.INTERACTIONS, "append", wraps=runtime.INTERACTIONS.append) as append:
+                    await bot.GroupBot.handle_group_msg(entry, message, is_at=True)
+                    append.assert_any_call("provoked", G, source_message_id=message.id)
+                    feedback = next(call.kwargs for call in append.call_args_list
+                                    if call.args[0] == "natural_feedback")
+                    self.assertEqual((feedback["target"], feedback["suggested_move"], feedback["action"]),
+                                     (target, "keep_playful", "no_adjustment"))
+                    self.assertLess(bot.activation.current_mood(), -0.3)
+                call_decision.assert_awaited_once()
+                message.reply.assert_awaited_once()
+                self.assertEqual(runtime.RELATIONS.get(G, speaker, create=False)["recent_attitude"], "hostile")
+                tail = self.model.await_args.args[0][-1]["content"]
+                self.assertIn("【这轮态度】", tail)
+                self.assertNotIn("【本轮语气线索】", tail)
+                self.assertNotIn("【眼前的互动反馈】", tail)
 
     async def test_correction_does_not_get_a_provoked_tone(self):
         await bot._admit(bot._receive(_message("答案是多少？"), True, ROBOT))
@@ -246,7 +336,39 @@ class GroupTurnStagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(planned)
         self.assertEqual(turn.feedback["target"], "bot_response")
         self.assertEqual(turn.reply_kwargs["attitude_note"], "")
+        self.assertIn("眼前的互动反馈", turn.reply_kwargs["feedback_note"])
         self.assertNotIn("冒犯", turn.reply_kwargs["state_note"])
+
+    async def test_repair_bystander_and_explicit_back_off_keep_their_tone_at_the_group_entry(self):
+        entry = SimpleNamespace(robot=ROBOT)
+        call_decision = decisions.providers.call_decision
+        call_decision.side_effect = lambda text, questions: body_for(
+            questions, toward_bot="neutral", request_kind="sincere", reminder_request="none")
+        await bot.GroupBot.handle_group_msg(entry, _message("答案是多少？"), is_at=True)
+        self.assertIsNotNone(runtime.FEEDBACK.reply_snapshot(G))
+
+        for sender, target, move, attitude, text in (
+                (A, "bot_response", "repair_briefly", "hostile", "你上一句算错了，是六。"),
+                (B, "another_person", "no_adjustment", "neutral", "阿岚说的日程我同意。明天是几号？"),
+                (A, "bot_response", "back_off", "hostile", "别再这样说我了。")):
+            with self.subTest(move=move):
+                call_decision.reset_mock()
+                call_decision.side_effect = lambda payload, questions: body_for(
+                    questions, toward_bot=attitude, request_kind="sincere", feedback_target=target,
+                    next_move=move, reminder_request="none")
+                message = _message(text, sender=sender)
+                with patch.object(bot.activation, "note_mood") as note_mood, \
+                        patch.object(runtime.INTERACTIONS, "append", wraps=runtime.INTERACTIONS.append) as append:
+                    await bot.GroupBot.handle_group_msg(entry, message, is_at=True)
+                    note_mood.assert_not_called()
+                    self.assertFalse(any(call.args[0] == "provoked" for call in append.call_args_list))
+                call_decision.assert_awaited_once()
+                message.reply.assert_awaited_once()
+                self.assertNotIn("recent_attitude", runtime.RELATIONS.get(G, sender, create=False))
+                tail = self.model.await_args.args[0][-1]["content"]
+                self.assertNotIn("【这轮态度】", tail)
+                self.assertEqual("【眼前的互动反馈】" in tail, target == "bot_response")
+        self.assertTrue(runtime.FEEDBACK.quiet(G))
 
     async def test_unaddressed_line_is_left_to_the_model_and_only_delivery_is_settled(self):
         turn, planned = await self._through_plan(_message("今天天气不错"))

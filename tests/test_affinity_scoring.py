@@ -93,9 +93,9 @@ class DailyCapTest(unittest.TestCase):
         bot.apply_affinity_delta_capped(GROUP, OID, 1, "test", now=tomorrow)
         self.assertEqual(bot.affinity_budget(GROUP, OID, now=tomorrow)["gain"], 1)
 
-    def _settle(self, toward, target=None):
+    def _settle(self, toward, target=None, action=None):
         turn = SimpleNamespace(group_id=GROUP, sender_openid=OID, user_text="……",
-                               feedback={"toward_bot": toward, "target": target})
+                               feedback={"toward_bot": toward, "target": target, "action": action})
         bot._settle(turn, ("正文", None, object()))
         return runtime.RELATIONS.get(GROUP, OID, create=False)["score"]
 
@@ -128,10 +128,25 @@ class DailyCapTest(unittest.TestCase):
     def test_hostility_inside_feedback_on_its_reply_costs_nothing(self):
         """被指出问题、嫌插话时机不对：那是反馈，不扣交情，也不记恶意或扣心情。"""
         with patch.object(bot.activation, "note_mood") as note_mood:
-            self.assertEqual(self._settle("hostile", target="bot_response"), 0)
+            for action in ("repair_briefly", "back_off"):
+                with self.subTest(action=action):
+                    self.assertEqual(self._settle("hostile", target="bot_response", action=action), 0)
             note_mood.assert_not_called()
         rec = runtime.RELATIONS.get(GROUP, OID, create=False)
         self.assertNotIn("recent_attitude", rec)
+
+    def test_accepted_hostility_is_independent_of_the_preceding_contribution(self):
+        with patch.object(bot.activation, "note_mood") as note_mood:
+            for expected_score, target in enumerate(("another_person", "unclear"), start=1):
+                with self.subTest(target=target):
+                    self.assertEqual(self._settle("hostile", target=target, action="no_adjustment"),
+                                     -expected_score)
+            note_mood.assert_called_once()
+        self.assertEqual(runtime.RELATIONS.get(GROUP, OID, create=False)["recent_attitude"], "hostile")
+
+    def test_explicit_hostility_still_counts_if_feedback_has_no_move(self):
+        self.assertEqual(self._settle("hostile", target="bot_response"), -1)
+        self.assertEqual(runtime.RELATIONS.get(GROUP, OID, create=False)["recent_attitude"], "hostile")
 
     def test_only_delivered_reaction_to_direct_hostility_signals_the_pet_and_mood(self):
         turn = SimpleNamespace(group_id=GROUP, sender_openid=OID, back_off=False,
@@ -147,11 +162,11 @@ class DailyCapTest(unittest.TestCase):
             turn.back_off = True
             bot._settle(turn, ("正文", None, delivered))
             turn.back_off = False
-            turn.feedback["target"] = "bot_response"
+            turn.feedback.update(target="bot_response", action="repair_briefly")
             bot._settle(turn, ("正文", None, delivered))
             append.assert_not_called()
             note_mood.assert_not_called()
-            turn.feedback["target"] = "direct"
+            turn.feedback.pop("action")
             bot._settle(turn, ("正文", None, delivered))
             append.assert_called_once_with("provoked", GROUP, source_message_id="m-pet")
             note_mood.assert_called_once()

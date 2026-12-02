@@ -61,6 +61,21 @@ class AttitudeNoteTest(unittest.TestCase):
         self.assertIn("不用陪着接梗", distant)
         self.assertNotIn("熟人", distant)
 
+    def test_low_global_mood_does_not_change_first_time_hostility(self):
+        for score in (0, 60):
+            with self.subTest(score=score):
+                rec = {"score": score}
+                first = relations.build_attitude_note(rec, -1, now=1000)
+                self.assertEqual(relations.build_attitude_note(rec, -1, mood_v=-0.75, now=1000), first)
+
+                rec.update(recent_attitude="hostile", recent_attitude_at=900)
+                repeated = relations.build_attitude_note(rec, -1, now=1000)
+                self.assertIn("又来", repeated)
+                self.assertNotIn("本来就烦", repeated)
+                self.assertIn("本来就烦", relations.build_attitude_note(rec, -1, mood_v=-0.75, now=1000))
+                expired = 900 + 2 * 3600 + 1
+                self.assertEqual(relations.build_attitude_note(rec, -1, mood_v=-0.75, now=expired), first)
+
     def test_recent_hostility_gives_person_scoped_residual_chill_and_reconciles_on_warmth(self):
         rec = {"recent_attitude": "hostile", "recent_attitude_at": 900}
         chill = relations.build_attitude_note(rec, 0, mood_v=0.0, now=1000)
@@ -110,6 +125,22 @@ class TierShowsUpAsToneTest(unittest.TestCase):
         for _, _, label in relations.LEVELS:
             self.assertNotIn(label, note)
         self.assertFalse(any(c.isdigit() for c in note), note)
+
+    def test_names_remain_when_the_current_turn_supplies_its_own_style(self):
+        rec = dict(self.REC, mode="护短")
+        self.assertIn("相处风格：" + relations.PERSONA_MODES["护短"],
+                      relations.build_relation_note(rec, "some-openid"))
+        for interactions in (0, 20):
+            with self.subTest(interactions=interactions):
+                note = relations.build_relation_note(
+                    dict(rec, interactions=interactions), "some-openid",
+                    other_names=["小林"], include_style=False)
+                self.assertIn("【称呼与分寸】", note)
+                self.assertIn("当前称呼：阿强", note)
+                self.assertIn("群里其他人的称呼：小林", note)
+                self.assertNotIn("友善地接话", note)
+                self.assertNotIn("跟 TA 说话的分寸", note)
+                self.assertNotIn("相处风格", note)
 
     def test_hints_carry_no_relationship_words_to_repeat(self):
         for key, hint in relations.LEVEL_HINTS.items():

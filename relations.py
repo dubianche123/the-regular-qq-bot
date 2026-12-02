@@ -441,7 +441,7 @@ class RelationStore:
 
 
 def build_relation_note(rec, member_openid, now=None, other_names=None,
-                        include_game=True):
+                        include_game=True, *, include_style=True):
     """拼出要塞进本轮动态的「称呼与分寸」片段。
 
     刻意不告诉模型具体分数、往来次数和档位名：一旦它知道这些，就容易冒出「我们好感度 42」
@@ -450,7 +450,8 @@ def build_relation_note(rec, member_openid, now=None, other_names=None,
     other_names 是群里其他人的称呼（一串名字）。没有它的时候，模型会把群聊背景里飘过的
     别人的名字当成眼前这个人的，叫错人就是这么来的。
 
-    include_game=False 时只给称呼与泛称指引（好感系统关掉也要能叫对人）。
+    include_game=False 时按普通群友接话。include_style=False 时只保留称呼指引，
+    由本轮态度决定接话分寸。
     """
     now = time.time() if now is None else now
     rec = rec or {}
@@ -475,6 +476,9 @@ def build_relation_note(rec, member_openid, now=None, other_names=None,
         shown = "、".join(others[:8])
         lines.append(f"- 群里其他人的称呼：{shown}。这些只属于他们本人，"
                      "绝不能拿来称呼当前和你说话的这位")
+
+    if not include_style:
+        return "\n".join(lines)
 
     if not include_game or not rec.get("interactions"):
         # 没有计数不等于从未见过 —— 只是账本里没东西，按普通群友接话即可。
@@ -512,18 +516,18 @@ def build_attitude_note(rec, current_delta, *, mood_v=0.0, now=None):
     rec = rec or {}
     previous = recent_attitude_of(rec, now=now)
     close = int(rec.get("score") or 0) >= 10
-    upset = previous == "hostile" or mood_v <= -0.3
 
     if current_delta == -1:
-        if close:
-            if upset:
-                return ("【这轮态度】对方又来惹你了，你这会儿本来就烦，别按平时那样认怂或陪演；"
+        if previous == "hostile":
+            mood_hint = "，你这会儿本来就烦" if mood_v <= -0.3 else ""
+            if close:
+                return (f"【这轮态度】对方又来惹你了{mood_hint}，别按平时那样认怂或陪演；"
                         "照熟人口气直接利落顶一句把话挡回去，不用说教。")
+            return (f"【这轮态度】对方又来冒犯你{mood_hint}；"
+                    "简短干脆地顶一句或直接挡回去，别展开，对方有正事就简单答。")
+        if close:
             return ("【这轮态度】这句是冲你来的冒犯，别按平时那样认怂或陪演；"
                     "照熟人平时口气利落吐槽、顶回去一句就行，别端着说教。")
-        if upset:
-            return ("【这轮态度】对方又来冒犯你，你这会儿已经有点烦了；"
-                    "简短干脆地顶一句或直接挡回去，别展开，对方有正事就简单答。")
         return ("【这轮态度】这句冒犯是冲你来的，不用陪着接梗；"
                 "照你平时的口气简短顶一句或直接挡回去就行，对方有正事就照常答。")
 

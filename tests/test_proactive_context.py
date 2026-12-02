@@ -151,19 +151,20 @@ import asyncio,json
 from unittest.mock import AsyncMock,patch
 import bot
 seen=[]
-def gate(hour,now,last,latest):
-    seen.append(last)
+def gate(hour,now,last,latest,*,mood_v):
+    seen.append((last,mood_v))
     return False,'cold'
 async def run():
-    with patch.object(bot.STATUS,'sleep',AsyncMock(side_effect=[None,asyncio.CancelledError()])), patch.object(bot.activation,'proactive_ok',gate):
+    with patch.object(bot.STATUS,'sleep',AsyncMock(side_effect=[None,asyncio.CancelledError()])), patch.object(bot.activation,'proactive_ok',gate), patch.object(bot.activation,'current_mood',return_value=-0.4):
         try: await bot.proactive_loop()
         except asyncio.CancelledError: pass
 bot.group_buffers['restart-group'].append({'text':'现场','time':__import__('time').time()})
 asyncio.run(run())
-print(json.dumps({'own':list(bot.own_lines['restart-group']),'last':seen[0]},ensure_ascii=False))
+print(json.dumps({'own':list(bot.own_lines['restart-group']),'last':seen[0][0],'mood':seen[0][1]},ensure_ascii=False))
 """
             result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
             restored = json.loads(result.stdout.splitlines()[-1])
             self.assertEqual([r["text"] for r in restored["own"]], ["确认送达第2句", "确认送达第3句", "确认送达第4句"])
             self.assertTrue(all(r["status"] == "delivered" for r in restored["own"]))
             self.assertEqual(restored["last"], state.data["groups"]["restart-group"]["last_proactive"])
+            self.assertEqual(restored["mood"], -0.4)

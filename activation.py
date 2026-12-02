@@ -146,7 +146,7 @@ _PROACTIVE_QUIET_MIN = 10 * 60.0     # 群静默 10 分钟以上（还热着轮�
 _PROACTIVE_QUIET_MAX = 6 * 3600.0    # 但凉透超过 6 小时也不硬聊（没人接）
 
 
-def proactive_ok(hour, now, last_proactive_ts, last_msg_ts):
+def proactive_ok(hour, now, last_proactive_ts, last_msg_ts, *, mood_v=0.0):
     """主动开口的闸门：纯计算。返回 (ok, 原因)。"""
     if now - (last_proactive_ts or 0) < _PROACTIVE_MIN_GAP:
         return False, "距上次主动发言不够 4 小时"
@@ -157,4 +157,6 @@ def proactive_ok(hour, now, last_proactive_ts, last_msg_ts):
         return False, "群还热着，轮不到我插话"
     if quiet > _PROACTIVE_QUIET_MAX:
         return False, "群凉透了，开口也没人接"
+    if mood_v <= -0.3:
+        return False, "心情不好，不想主动开口"
     return True, ""
